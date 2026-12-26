@@ -1,0 +1,9 @@
+[package]
+name = "prism-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prism-core = { path = "../prism-core" }
+prism-math = { path = "../prism-math" }

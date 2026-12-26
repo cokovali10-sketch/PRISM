@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/prism-core",
     "crates/prism-math",
+    "crates/prism-graph",
     "crates/prism-analyzers",
     "crates/prism-engine",
     "crates/prism-ui",

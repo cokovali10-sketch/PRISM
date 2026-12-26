@@ -2,6 +2,7 @@
 
 use prism_core::json_escape;
 use prism_engine::scan_target;
+use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -155,6 +156,7 @@ const GLASS_HTML: &str = r#"<!doctype html>
     </div>
     <div class="tabs">
       <button class="tab active" data-tab="findings">Findings</button>
+      <button class="tab" data-tab="graph">Graph &amp; PageRank</button>
       <button class="tab" data-tab="math">Entropy Heatmap</button>
       <button class="tab" data-tab="web">Web / URL</button>
       <button class="tab" data-tab="env">Environment</button>
@@ -208,6 +210,16 @@ const GLASS_HTML: &str = r#"<!doctype html>
     </div>
   </section>
 
+  <!-- DEPENDENCY GRAPH TAB -->
+  <section id="tab-graph" class="hidden">
+    <div class="glass panel">
+      <h2 style="font-size:16px;margin-bottom:6px">Graph Theory — Tarjan SCC Cycles &amp; PageRank Blast Radius</h2>
+      <div class="sub" id="graph-meta" style="margin-bottom:14px">Analyzing module imports...</div>
+      <div id="graph-cycles" style="margin-bottom:16px"></div>
+      <table><thead><tr><th>File</th><th>PageRank Blast Radius</th></tr></thead><tbody id="graph-rows"></tbody></table>
+    </div>
+  </section>
+
   <!-- ENTROPY HEATMAP TAB -->
   <section id="tab-math" class="hidden">
     <div class="glass panel">
@@ -246,7 +258,8 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const id = btn.dataset.tab;
-    ['findings','math','web','env'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t!==id));
+    ['findings','graph','math','web','env'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t!==id));
+    if (id === 'graph') loadGraph();
     if (id === 'math') loadEntropy();
     if (id === 'env') loadEnv();
   };
@@ -283,6 +296,15 @@ async function rescan(){
   document.getElementById('dl-md').href = '/api/export?format=md&preset=' + encodeURIComponent(p);
   last = await fetch('/api/scan?preset='+encodeURIComponent(p)).then(r=>r.json());
   render();
+}
+
+async function loadGraph(){
+  const g = await fetch('/api/graph').then(r=>r.json());
+  document.getElementById('graph-meta').textContent = `Nodes: ${g.node_count} · Edges: ${g.edge_count} · Cycles: ${g.cycles.length}`;
+  document.getElementById('graph-cycles').innerHTML = g.cycles.length
+    ? g.cycles.map(c => `<div style="margin-bottom:6px"><span class="pill sev-high">CYCLE</span> <span class="mono">${esc(c.join(' → '))}</span></div>`).join('')
+    : '<span class="pill sev-low">NO CYCLES DETECTED</span>';
+  document.getElementById('graph-rows').innerHTML = g.top_nodes.map(n => `<tr><td class="mono">${esc(n.file)}</td><td><div style="display:flex;align-items:center;gap:10px"><div style="height:8px;width:${Math.max(4, Math.round(n.pagerank*400))}px;border-radius:4px;background:linear-gradient(90deg,var(--cyan),var(--violet))"></div><span class="mono">${(n.pagerank*100).toFixed(2)}%</span></div></td></tr>`).join('');
 }
 
 async function loadEntropy(){
@@ -348,6 +370,10 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
                 Ok(r) => ("200 OK", "application/json", r.to_sarif("1.0.0")),
                 Err(e) => ("500 Internal Server Error", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
             }
+        }
+        "/api/graph" => {
+            let rep = analyze_dependency_graph(scan_path);
+            ("200 OK", "application/json", rep.to_json())
         }
         "/api/entropy" => {
             let mut sample = Vec::new();

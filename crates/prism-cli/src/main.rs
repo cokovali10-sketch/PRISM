@@ -1,14 +1,17 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
-use prism_core::json_escape;
+use prism_analyzers::analyze_file;
+use prism_core::{json_escape, Category};
 use prism_engine::{save_baseline, scan_target};
+use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use prism_ui::serve_ui;
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -31,9 +34,12 @@ fn main() -> ExitCode {
         "scan" => cmd_scan(&args[1..]),
         "baseline" => cmd_baseline(&args[1..]),
         "math" => cmd_math(&args[1..]),
+        "graph" => cmd_graph(&args[1..]),
+        "git-scan" => cmd_git_scan(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
         "mcp" => cmd_mcp(),
         "ui" => cmd_ui(&args[1..]),
+        "desktop" => cmd_desktop(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `prism help` for usage.", other);
             ExitCode::from(2)
@@ -48,9 +54,12 @@ USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>]\n\
     prism baseline [path] [--preset full] [--out .prism-baseline.txt]\n\
     prism math <file>                                     Entropy, diversity & packing analysis\n\
+    prism graph [path] [--json]                           Tarjan cycles & PageRank blast radius\n\
+    prism git-scan [repo] [--limit 50]                    Scan git commit history for leaked secrets\n\
     prism diff <old_report.json> <new_report.json>        Compare two PRISM JSON scan reports\n\
     prism mcp                                             Start stdio JSON-RPC 2.0 MCP server\n\
-    prism ui [path] [--port 8788]                         Launch local dark-mode dashboard\n\
+    prism ui [path] [--port 8788]                         Launch local Glassmorphism web UI\n\
+    prism desktop [path] [--port 8788]                    Launch native chromeless desktop app window\n\
     prism version\n",
         VERSION
     );
@@ -274,6 +283,132 @@ fn cmd_mcp() -> ExitCode {
         let _ = out.flush();
     }
     ExitCode::SUCCESS
+}
+
+fn cmd_graph(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let rep = analyze_dependency_graph(Path::new(target));
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        println!(
+            "PRISM Graph Analysis: {} | nodes={} | edges={} | cycles={}",
+            target,
+            rep.files.len(),
+            rep.edge_count,
+            rep.cycles.len()
+        );
+        for c in &rep.cycles {
+            println!("  [CYCLE] {}", c.join(" -> "));
+        }
+        println!("Top Blast-Radius Files (PageRank):");
+        for (file, pr) in rep.top_nodes.iter().take(10) {
+            println!("  {:6.2}%  {}", pr * 100.0, file);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_git_scan(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let limit = flag_value(args, "--limit").unwrap_or("50");
+    let out = match Command::new("git")
+        .args(["-C", target, "log", "-n", limit, "-p", "--no-color"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("Failed to run git log: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if !out.status.success() {
+        eprintln!("git log failed in {}", target);
+        return ExitCode::from(1);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let cats: HashSet<Category> = [Category::Secrets].into_iter().collect();
+    let added_lines: String = text
+        .lines()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .map(|l| &l[1..])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let findings = analyze_file("git-history", &added_lines, &cats);
+    println!(
+        "PRISM Git History Scan (last {} commits in {}): {} finding(s)",
+        limit,
+        target,
+        findings.len()
+    );
+    for f in &findings {
+        println!("  [{}] {} — {} | {}", f.severity.as_str().to_uppercase(), f.rule_id, f.title, f.evidence);
+    }
+    if findings.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn cmd_desktop(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".")
+        .to_string();
+    let port: u16 = flag_value(args, "--port")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8788);
+    let url = format!("http://127.0.0.1:{}", port);
+
+    // Spawn native chromeless desktop app window using Edge/Chrome --app mode.
+    let app_arg = format!("--app={}", url);
+    let browsers: &[&str] = if cfg!(windows) {
+        &[
+            "msedge",
+            "chrome",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        ]
+    } else if cfg!(target_os = "macos") {
+        &["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    } else {
+        &["google-chrome", "chromium", "chromium-browser"]
+    };
+
+    let mut launched = false;
+    for b in browsers {
+        if Command::new(b)
+            .args([app_arg.as_str(), "--window-size=1320,860"])
+            .spawn()
+            .is_ok()
+        {
+            eprintln!("Launched PRISM Desktop window via {}", b);
+            launched = true;
+            break;
+        }
+    }
+    if !launched {
+        eprintln!("Open {} in your browser (no Edge/Chrome app-mode binary found).", url);
+    }
+
+    match serve_ui(Path::new(&target), port) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}", e);
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn cmd_ui(args: &[String]) -> ExitCode {
