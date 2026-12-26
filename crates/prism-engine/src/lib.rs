@@ -174,15 +174,22 @@ pub fn scan_target_with_options(
         .map(load_baseline_fingerprints)
         .unwrap_or_default();
 
+    let mut budget = limits::ScanBudget::new(limits::ResourceLimits {
+        max_file_size: opts.max_file_bytes,
+        ..limits::ResourceLimits::default()
+    });
     let mut files = Vec::new();
     if target.is_file() {
         files.push(target.to_path_buf());
+        budget.record_file();
     } else {
         collect_scannable_files(
             target,
             target,
             &ignore_entries,
             opts.exclude_tests,
+            0,
+            &mut budget,
             &mut files,
         );
     }
@@ -335,12 +342,20 @@ fn collect_scannable_files(
     dir: &Path,
     ignores: &[String],
     exclude_tests: bool,
+    depth: usize,
+    budget: &mut limits::ScanBudget,
     out: &mut Vec<std::path::PathBuf>,
 ) {
+    if budget.check_before_entry(depth).is_err() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if budget.check_before_entry(depth).is_err() {
+            break;
+        }
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
             continue;
@@ -357,7 +372,7 @@ fn collect_scannable_files(
             if DEFAULT_SKIP_DIRS.contains(&name) {
                 continue;
             }
-            collect_scannable_files(root, &path, ignores, exclude_tests, out);
+            collect_scannable_files(root, &path, ignores, exclude_tests, depth + 1, budget, out);
         } else if ft.is_file() {
             if exclude_tests {
                 let rel = path
@@ -369,6 +384,7 @@ fn collect_scannable_files(
                     continue;
                 }
             }
+            budget.record_file();
             out.push(path);
         }
     }

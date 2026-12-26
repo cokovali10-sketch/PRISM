@@ -601,15 +601,9 @@ fn audit_http_url(url: &str) -> String {
     };
     let mut selected = None;
     for sa in addrs {
-        let ip = sa.ip();
-        let blocked = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
-            }
-            std::net::IpAddr::V6(v6) => v6.is_unspecified(),
-        };
-        if blocked {
-            return "{\"error\":\"Blocked link-local/metadata/unspecified address\"}".to_string();
+        if is_blocked_ip(sa.ip()) {
+            return "{\"error\":\"Blocked private, loopback, link-local, multicast, or metadata address\"}"
+                .to_string();
         }
         if selected.is_none() {
             selected = Some(sa);
@@ -681,6 +675,32 @@ fn audit_http_url(url: &str) -> String {
         json_escape(url),
         json_checks.join(",")
     )
+}
+
+/// Return `true` for any IP address disallowed by PRISM's default SSRF policy.
+pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(std::net::IpAddr::V4(mapped_v4));
+            }
+            let seg0 = v6.segments()[0];
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            let is_ll = (seg0 & 0xffc0) == 0xfe80;
+            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_ll
+        }
+    }
 }
 
 fn qparam(query: &str, key: &str) -> Option<String> {
@@ -804,5 +824,17 @@ mod tests {
         let (st9, _, body9) = dispatch("/api/os-probe", Path::new("."));
         assert_eq!(st9, "200 OK");
         assert!(body9.contains("\"probe_tool\""));
+
+        // SSRF policy regression tests
+        assert!(is_blocked_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_blocked_ip("10.0.0.5".parse().unwrap()));
+        assert!(is_blocked_ip("172.16.0.1".parse().unwrap()));
+        assert!(is_blocked_ip("192.168.1.1".parse().unwrap()));
+        assert!(is_blocked_ip("169.254.169.254".parse().unwrap()));
+        assert!(is_blocked_ip("::1".parse().unwrap()));
+        assert!(is_blocked_ip("fc00::1".parse().unwrap()));
+        assert!(is_blocked_ip("fe80::1".parse().unwrap()));
+        assert!(is_blocked_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!is_blocked_ip("93.184.216.34".parse().unwrap()));
     }
 }
