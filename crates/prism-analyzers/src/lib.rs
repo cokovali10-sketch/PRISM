@@ -1,6 +1,8 @@
 //! Modular analyzer suite for PRISM (secrets, SAST, config, privacy, quality, AI safety, SCA, logs).
 
 pub mod aho_corasick;
+pub mod db;
+pub mod iac;
 pub mod logs;
 pub mod sca;
 
@@ -82,6 +84,22 @@ pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
             version: "1.0.0",
             supported_targets: &["python", "rust", "go", "js", "ts"],
         },
+        AnalyzerMeta {
+            id: "prism.iac",
+            name: "Container & Cloud IaC Auditor",
+            description: "Checks Kubernetes YAML, Terraform, and GitHub Actions workflows for risky configurations.",
+            category: Category::Config,
+            version: "1.0.0",
+            supported_targets: &["kubernetes", "terraform", "github-actions"],
+        },
+        AnalyzerMeta {
+            id: "prism.db",
+            name: "SQLite Header Diagnostics",
+            description: "Constant-memory offline inspection of SQLite 3 magic, page size, encoding, and size consistency.",
+            category: Category::Quality,
+            version: "1.0.0",
+            supported_targets: &[".db", ".sqlite", ".sqlite3"],
+        },
     ]
 }
 
@@ -141,9 +159,16 @@ pub fn analyze_file(
 
     let is_dockerfile = file_name == "dockerfile" || file_name.starts_with("dockerfile.");
 
+    if categories.contains(&Category::Config) {
+        findings.extend(iac::analyze_iac(rel_path, content));
+    }
+
     for (idx, line) in content.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = line.trim();
+        if trimmed.contains("prism-ignore") {
+            continue;
+        }
         let lower = trimmed.to_ascii_lowercase();
 
         if categories.contains(&Category::Secrets) {

@@ -250,9 +250,108 @@ pub fn parse_package_lock(content: &str, source_file: &str) -> Vec<Dependency> {
     out
 }
 
+/// User-supplied offline advisory record (OSV/NVD-like minimal schema).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Advisory {
+    pub id: String,
+    pub ecosystem: String,
+    pub package: String,
+    pub affected_version: String,
+    pub severity: String,
+    pub summary: String,
+}
+
+/// A matched vulnerability between a lockfile dependency and an offline advisory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryMatch {
+    pub advisory_id: String,
+    pub ecosystem: String,
+    pub package: String,
+    pub version: String,
+    pub severity: String,
+    pub summary: String,
+    pub source_file: String,
+}
+
+/// Parse a simple newline-delimited JSON or pipe-delimited offline advisory file.
+/// Supports format: `id|ecosystem|package|affected_version|severity|summary` per line.
+pub fn load_advisories_file(path: &Path) -> Result<Vec<Advisory>, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read advisories {}: {}", path.display(), e))?;
+    Ok(parse_advisories_lines(&text))
+}
+
+/// Parse offline advisory lines (`id|ecosystem|package|version|severity|summary`).
+pub fn parse_advisories_lines(text: &str) -> Vec<Advisory> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.splitn(6, '|').map(str::trim).collect();
+        if parts.len() == 6 {
+            out.push(Advisory {
+                id: parts[0].to_string(),
+                ecosystem: parts[1].to_ascii_lowercase(),
+                package: parts[2].to_ascii_lowercase(),
+                affected_version: parts[3].to_string(),
+                severity: parts[4].to_ascii_lowercase(),
+                summary: parts[5].to_string(),
+            });
+        }
+    }
+    out
+}
+
+/// Match discovered lockfile dependencies against an offline advisory list.
+pub fn match_advisories(report: &ScaReport, advisories: &[Advisory]) -> Vec<AdvisoryMatch> {
+    let mut matches = Vec::new();
+    for dep in &report.dependencies {
+        let eco = dep.ecosystem.to_ascii_lowercase();
+        let pkg = dep.name.to_ascii_lowercase();
+        for adv in advisories {
+            if adv.ecosystem == eco
+                && adv.package == pkg
+                && (adv.affected_version == "*" || adv.affected_version == dep.version)
+            {
+                matches.push(AdvisoryMatch {
+                    advisory_id: adv.id.clone(),
+                    ecosystem: dep.ecosystem.clone(),
+                    package: dep.name.clone(),
+                    version: dep.version.clone(),
+                    severity: adv.severity.clone(),
+                    summary: adv.summary.clone(),
+                    source_file: dep.source_file.clone(),
+                });
+            }
+        }
+    }
+    matches
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_offline_advisories_against_lockfile_inventory() {
+        let rep = ScaReport {
+            lockfiles_scanned: 1,
+            dependencies: vec![Dependency {
+                ecosystem: "pypi".to_string(),
+                name: "requests".to_string(),
+                version: "2.25.0".to_string(),
+                source_file: "requirements.txt".to_string(),
+            }],
+        };
+        let adv = parse_advisories_lines(
+            "# sample\nCVE-2023-32681|pypi|requests|2.25.0|medium|Header leak on redirect\n",
+        );
+        let hits = match_advisories(&rep, &adv);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].advisory_id, "CVE-2023-32681");
+    }
 
     #[test]
     fn parses_cargo_requirements_go_and_npm_lockfiles() {

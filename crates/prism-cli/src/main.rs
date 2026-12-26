@@ -1,7 +1,8 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
+use prism_analyzers::db::inspect_sqlite_file;
 use prism_analyzers::logs::analyze_log_file;
-use prism_analyzers::sca::scan_lockfiles;
+use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfiles};
 use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
 use prism_core::{json_escape, Category};
 use prism_engine::system::collect_system_info;
@@ -38,6 +39,8 @@ fn main() -> ExitCode {
         "self-audit" => cmd_self_audit(&args[1..]),
         "sca" => cmd_sca(&args[1..]),
         "logs" => cmd_logs(&args[1..]),
+        "db" => cmd_db(&args[1..]),
+        "bench" => cmd_bench(&args[1..]),
         "system" => cmd_system(&args[1..]),
         "analyzers" => cmd_analyzers(&args[1..]),
         "baseline" => cmd_baseline(&args[1..]),
@@ -61,8 +64,10 @@ fn print_help() {
 USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests]\n\
     prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
-    prism sca [path] [--format text|json|sbom]            Offline lockfile inventory & CycloneDX 1.5 SBOM\n\
+    prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
+    prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
+    prism bench [path]                                    Reproducible latency benchmark (scan/graph/sca)\n\
     prism system [--json]                                 Read-only host diagnostics (no secret values)\n\
     prism analyzers [--json]                              List registered PRISM analyzers\n\
     prism baseline [path] [--preset full] [--out .prism-baseline.txt]\n\
@@ -302,7 +307,26 @@ fn cmd_sca(args: &[String]) -> ExitCode {
         .map(String::as_str)
         .unwrap_or(".");
     let format = flag_value(args, "--format").unwrap_or("text");
+    let adv_file = flag_value(args, "--advisories");
     let rep = scan_lockfiles(Path::new(target));
+    if let Some(adv_path) = adv_file {
+        match load_advisories_file(Path::new(adv_path)) {
+            Ok(advs) => {
+                let hits = match_advisories(&rep, &advs);
+                println!("Offline Advisory Matches: {} (from {})", hits.len(), adv_path);
+                for h in &hits {
+                    println!("  [{}] {} — {}@{} ({})", h.severity.to_uppercase(), h.advisory_id, h.package, h.version, h.summary);
+                }
+                if !hits.is_empty() {
+                    return ExitCode::from(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                return ExitCode::from(1);
+            }
+        }
+    }
     match format.to_ascii_lowercase().as_str() {
         "json" => println!("{}", rep.to_json()),
         "sbom" | "cyclonedx" => println!("{}", rep.to_cyclonedx_json()),
@@ -360,6 +384,82 @@ fn cmd_logs(args: &[String]) -> ExitCode {
             rep.dominant_fft_magnitude
         );
     }
+    ExitCode::SUCCESS
+}
+
+fn cmd_db(args: &[String]) -> ExitCode {
+    let Some(file_arg) = args.first().filter(|s| !s.starts_with("--")) else {
+        eprintln!("Usage: prism db <file.sqlite> [--json]");
+        return ExitCode::from(2);
+    };
+    let rep = match inspect_sqlite_file(Path::new(file_arg)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        println!(
+            "PRISM SQLite Diagnostics: {}\n\
+             - valid_magic     : {}\n\
+             - file_size       : {} bytes\n\
+             - page_size       : {} bytes\n\
+             - header_pages    : {} (expected {} bytes)\n\
+             - size_consistent : {}\n\
+             - text_encoding   : {}",
+            rep.path,
+            rep.valid_magic,
+            rep.file_size,
+            rep.page_size,
+            rep.page_count_header,
+            rep.expected_size_bytes,
+            rep.size_consistent,
+            rep.text_encoding
+        );
+    }
+    if rep.valid_magic && rep.size_consistent {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn cmd_bench(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let path = Path::new(target);
+
+    let t0 = std::time::Instant::now();
+    let scan_res = scan_target(path, "full", None);
+    let scan_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = std::time::Instant::now();
+    let g = analyze_dependency_graph(path);
+    let graph_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    let t2 = std::time::Instant::now();
+    let sca = scan_lockfiles(path);
+    let sca_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+    let files = scan_res.as_ref().map(|r| r.summary.files_scanned).unwrap_or(0);
+    let fps = if scan_ms > 0.0 {
+        files as f64 / (scan_ms / 1000.0)
+    } else {
+        0.0
+    };
+    println!(
+        "PRISM Benchmark: target={}\n\
+         - scan (full)   : {:.2} ms ({} files, {:.0} files/s)\n\
+         - graph (SCC+PR): {:.2} ms ({} nodes, {} edges)\n\
+         - sca (lockfile): {:.2} ms ({} lockfiles, {} deps)",
+        target, scan_ms, files, fps, graph_ms, g.files.len(), g.edge_count, sca_ms, sca.lockfiles_scanned, sca.dependencies.len()
+    );
     ExitCode::SUCCESS
 }
 
@@ -425,6 +525,7 @@ fn mcp_handle_line(line: &str) -> Option<String> {
             + "{\"name\":\"prism_graph\",\"description\":\"Run polyglot import graph analysis (Tarjan SCC cycles and PageRank blast radius).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
             + "{\"name\":\"prism_sca\",\"description\":\"Parse lockfiles into dependency inventory or CycloneDX 1.5 SBOM JSON.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}}}},"
             + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+            + "{\"name\":\"prism_db\",\"description\":\"Read-only SQLite 3 header and consistency diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
             + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
             + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
             + "{\"name\":\"prism_self_audit\",\"description\":\"Run PRISM full audit on the current working directory.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
@@ -583,6 +684,15 @@ fn mcp_dispatch_tool(id: &str, line: &str) -> String {
                 return mcp_err(id, -32602, "Missing required parameter: path");
             };
             match analyze_log_file(Path::new(&path)) {
+                Ok(rep) => mcp_text_ok(id, &rep.to_json()),
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_db" => {
+            let Some(path) = extract_str(line, "path") else {
+                return mcp_err(id, -32602, "Missing required parameter: path");
+            };
+            match inspect_sqlite_file(Path::new(&path)) {
                 Ok(rep) => mcp_text_ok(id, &rep.to_json()),
                 Err(e) => mcp_err(id, -32000, &e),
             }

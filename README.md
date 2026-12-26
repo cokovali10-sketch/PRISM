@@ -1,52 +1,55 @@
-# PRISM
+# PRISM v3.0
 
-> *One scanner. Every target. Zero blind spots.*
+**One scanner. Every target. Zero blind spots.**
 
-**PRISM** is a zero-dependency Rust universal local-first scanner combining **security, secrets, SAST, misconfigurations, privacy/PII, code quality, AI prompt-safety** with a **mathematical & physics analysis engine (`prism-math`)**, a built-in dark-mode web dashboard, an MCP server, baseline filtering, health grading (A–F), and SARIF 2.1.0 export.
+PRISM is a zero-dependency, local-first universal diagnostic, security, math/physics analysis, and MCP platform written in Rust (edition 2021).
 
-## Crates (6 crates, 0 external dependencies)
-
-| Crate | Purpose |
-|---|---|
-| `prism-core` | Finding model, A–F health score, FNV-1a fingerprints, JSON/SARIF 2.1.0/Markdown export |
-| `prism-math` | Shannon entropy, sliding heatmap, KL-divergence, Tarjan SCC, PageRank, Radix-2 FFT, Z-score, CUSUM, Bayesian risk fusion, Euler characteristic |
-| `prism-analyzers` | 6 analyzers: `secrets`, `sast`, `config`, `privacy`, `quality`, `ai-safety` |
-| `prism-engine` | Recursive scanner, presets (`quick`, `security`, `full`), `.prismignore`, baseline filtering |
-| `prism-ui` | Zero-dependency local dark-mode HTTP dashboard (`prism ui`) |
-| `prism-cli` | Single `prism` binary (`scan`, `baseline`, `math`, `diff`, `mcp`, `ui`, `version`) |
+## Highlights
+- **Zero external runtime dependencies** across all 7 workspace crates.
+- **11 registered analyzers**: Secrets, Heuristic SAST, Config/Dockerfile, Privacy/PII, Code Quality, AI Safety (prompt injection), SCA Lockfile Inventory & CycloneDX 1.5 SBOM, Offline Advisory Matcher, Log Intelligence (`FFT` / `Z-score` / `CUSUM`), Dependency Graph (`Tarjan SCC` / `PageRank`), Container/Cloud IaC (Kubernetes, Terraform, GitHub Actions), and constant-memory SQLite 3 header diagnostics.
+- **Bounded parallel scanner** (`std::thread::scope` + streaming 64 KiB reader) and inline `prism-ignore` suppression.
+- **Aho-Corasick multi-pattern matcher** implemented from scratch.
+- **MCP Server (`prism mcp`)**: stdio JSON-RPC 2.0 with 10 typed tools, `resources`, and `prompts`.
+- **Glassmorphism Local UI (`prism ui` / `prism desktop`)**: 7 interactive tabs (`Findings`, `Graph & PageRank`, `SCA / SBOM`, `Log Signals`, `Entropy Heatmap`, `Web / URL`, `Environment`), bound strictly to `127.0.0.1`.
+- **Portable Agent Skill**: [`integrations/skills/prism/SKILL.md`](integrations/skills/prism/SKILL.md).
 
 ## Quick Start
-
 ```bash
 cargo build --release --bin prism
+./target/release/prism scan . --preset full --exclude-tests
+./target/release/prism graph .
+./target/release/prism sca . --format sbom
+./target/release/prism logs app.log
+./target/release/prism db data.sqlite
+./target/release/prism bench .
+./target/release/prism system
+./target/release/prism analyzers
+./target/release/prism mcp
+./target/release/prism desktop .
+```
+
+## Configuration (`prism.toml`)
+```toml
+preset = "full"
+exclude_tests = false
+max_file_bytes = 2097152
+ignore = ["vendor", "generated"]
+```
+
+## Verification
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-
-# Full scan (A-F health score)
-prism scan .
-
-# Security preset + SARIF 2.1.0 for GitHub Security tab
-prism scan . --preset security --format sarif > prism.sarif
-
-# Mathematical entropy & packing analysis of any file/binary
-prism math target/release/prism.exe
-
-# Compare two scan JSON reports
-prism diff old.json new.json
-
-# Baseline filtering
-prism baseline . --out .prism-baseline.txt
-prism scan . --baseline .prism-baseline.txt
-
-# Launch dark-mode web UI (http://127.0.0.1:8788)
-prism ui . --port 8788
-
-# Start stdio JSON-RPC 2.0 MCP server for AI coding agents
-prism mcp
 ```
 
 ## Documentation
-- [Mathematical & Physics Engine](docs/MATH_ENGINE.md)
-- [Changelog](CHANGELOG.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Analyzer Catalog](docs/ANALYZER_CATALOG.md)
+- [MCP Specification](docs/MCP_SPECIFICATION.md)
+- [Math Engine](docs/MATH_ENGINE.md)
+- [Security Model](docs/SECURITY_MODEL.md)
+- [Test Strategy](docs/TEST_STRATEGY.md)
 
 ## License
 MIT

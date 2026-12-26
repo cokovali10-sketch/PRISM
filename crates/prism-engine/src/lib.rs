@@ -1,5 +1,6 @@
 //! Directory scanning engine, preset resolution, `prism.toml`, `.prismignore`, baseline filtering, and scan history.
 
+pub mod scanner;
 pub mod system;
 
 use prism_analyzers::analyze_file;
