@@ -19,6 +19,15 @@ const SKIP_DIRS: &[&str] = &[
     "build",
 ];
 
+/// Per-node architectural coupling metrics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeMetrics {
+    pub file: String,
+    pub fan_in: usize,
+    pub fan_out: usize,
+    pub pagerank: f64,
+}
+
 /// Complete architectural graph report for a project.
 #[derive(Debug, Clone)]
 pub struct GraphReport {
@@ -27,6 +36,10 @@ pub struct GraphReport {
     pub cycles: Vec<Vec<String>>,
     /// `(file_path, pagerank_score)` sorted descending.
     pub top_nodes: Vec<(String, f64)>,
+    pub avg_fan_out: f64,
+    pub max_fan_in: usize,
+    pub max_fan_out: usize,
+    pub node_metrics: Vec<NodeMetrics>,
 }
 
 impl GraphReport {
@@ -47,12 +60,30 @@ impl GraphReport {
             .iter()
             .map(|(f, pr)| format!("{{\"file\":\"{}\",\"pagerank\":{:.6}}}", json_escape(f), pr))
             .collect();
+        let metrics_json: Vec<String> = self
+            .node_metrics
+            .iter()
+            .take(20)
+            .map(|m| {
+                format!(
+                    "{{\"file\":\"{}\",\"fan_in\":{},\"fan_out\":{},\"pagerank\":{:.6}}}",
+                    json_escape(&m.file),
+                    m.fan_in,
+                    m.fan_out,
+                    m.pagerank
+                )
+            })
+            .collect();
         format!(
-            "{{\"node_count\":{},\"edge_count\":{},\"cycles\":[{}],\"top_nodes\":[{}]}}",
+            "{{\"node_count\":{},\"edge_count\":{},\"avg_fan_out\":{:.3},\"max_fan_in\":{},\"max_fan_out\":{},\"cycles\":[{}],\"top_nodes\":[{}],\"node_metrics\":[{}]}}",
             self.files.len(),
             self.edge_count,
+            self.avg_fan_out,
+            self.max_fan_in,
+            self.max_fan_out,
             cycles_json.join(","),
             top_json.join(","),
+            metrics_json.join(","),
         )
     }
 }
@@ -97,6 +128,42 @@ pub fn analyze_dependency_graph(root: &Path) -> GraphReport {
         .collect();
 
     let pr = graph.pagerank(0.85, 30);
+    let mut fan_in = vec![0usize; files.len()];
+    let mut fan_out = vec![0usize; files.len()];
+    for (u, neighbors) in graph.adj.iter().enumerate() {
+        fan_out[u] = neighbors.len();
+        for &v in neighbors {
+            fan_in[v] += 1;
+        }
+    }
+    let avg_fan_out = if files.is_empty() {
+        0.0
+    } else {
+        edge_count as f64 / files.len() as f64
+    };
+    let max_fan_in = fan_in.iter().copied().max().unwrap_or(0);
+    let max_fan_out = fan_out.iter().copied().max().unwrap_or(0);
+
+    let mut node_metrics: Vec<NodeMetrics> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| NodeMetrics {
+            file: f.clone(),
+            fan_in: fan_in[i],
+            fan_out: fan_out[i],
+            pagerank: pr[i],
+        })
+        .collect();
+    node_metrics.sort_by(|a, b| {
+        (b.fan_in + b.fan_out)
+            .cmp(&(a.fan_in + a.fan_out))
+            .then_with(|| {
+                b.pagerank
+                    .partial_cmp(&a.pagerank)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
     let mut top_nodes: Vec<(String, f64)> = files.iter().cloned().zip(pr).collect();
     top_nodes.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     top_nodes.truncate(20);
@@ -106,6 +173,10 @@ pub fn analyze_dependency_graph(root: &Path) -> GraphReport {
         edge_count,
         cycles,
         top_nodes,
+        avg_fan_out,
+        max_fan_in,
+        max_fan_out,
+        node_metrics,
     }
 }
 
@@ -218,7 +289,10 @@ mod tests {
         assert_eq!(rep.files.len(), 2);
         assert_eq!(rep.edge_count, 2);
         assert_eq!(rep.cycles.len(), 1);
+        assert_eq!(rep.max_fan_in, 1);
+        assert_eq!(rep.max_fan_out, 1);
         assert!(rep.to_json().contains("alpha.py"));
+        assert!(rep.to_json().contains("node_metrics"));
 
         let _ = fs::remove_dir_all(&dir);
     }
