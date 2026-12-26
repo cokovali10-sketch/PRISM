@@ -7,22 +7,52 @@ use prism_core::json_escape;
 use std::path::Path;
 use std::process::Command;
 
+/// Explicit lifecycle state for external antivirus/signature engines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineExecState {
+    EngineDetected,
+    EngineAvailable,
+    EngineExecuted,
+    EngineCompleted,
+    DetectionFound,
+    NoDetection,
+    ExecutionFailed,
+    Unknown,
+}
+
+impl EngineExecState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EngineExecState::EngineDetected => "engine_detected",
+            EngineExecState::EngineAvailable => "engine_available",
+            EngineExecState::EngineExecuted => "engine_executed",
+            EngineExecState::EngineCompleted => "engine_completed",
+            EngineExecState::DetectionFound => "detection_found",
+            EngineExecState::NoDetection => "no_detection",
+            EngineExecState::ExecutionFailed => "execution_failed",
+            EngineExecState::Unknown => "unknown",
+        }
+    }
+}
+
 /// Availability status for a single external engine binary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineStatus {
     pub name: &'static str,
     pub binary: &'static str,
     pub available: bool,
+    pub state: EngineExecState,
     pub version_hint: String,
 }
 
 impl EngineStatus {
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"name\":\"{}\",\"binary\":\"{}\",\"available\":{},\"version_hint\":\"{}\"}}",
+            "{{\"name\":\"{}\",\"binary\":\"{}\",\"available\":{},\"state\":\"{}\",\"version_hint\":\"{}\"}}",
             self.name,
             json_escape(self.binary),
             self.available,
+            self.state.as_str(),
             json_escape(&self.version_hint),
         )
     }
@@ -40,13 +70,15 @@ pub fn detect_external_engines() -> Vec<EngineStatus> {
             name: "Microsoft Defender",
             binary: defender_path,
             available: true,
-            version_hint: "present on host".to_string(),
+            state: EngineExecState::EngineDetected,
+            version_hint: "present on host (not invoked during static scans)".to_string(),
         });
     } else {
         out.push(EngineStatus {
             name: "Microsoft Defender",
             binary: "MpCmdRun.exe",
             available: false,
+            state: EngineExecState::Unknown,
             version_hint: "not detected".to_string(),
         });
     }
@@ -68,6 +100,7 @@ fn probe(name: &'static str, bin: &'static str, args: &[&str]) -> EngineStatus {
                 name,
                 binary: bin,
                 available: true,
+                state: EngineExecState::EngineAvailable,
                 version_hint: line,
             }
         }
@@ -75,6 +108,7 @@ fn probe(name: &'static str, bin: &'static str, args: &[&str]) -> EngineStatus {
             name,
             binary: bin,
             available: false,
+            state: EngineExecState::Unknown,
             version_hint: "not installed or not on PATH".to_string(),
         },
     }

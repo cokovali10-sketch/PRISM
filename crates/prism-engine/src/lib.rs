@@ -216,6 +216,15 @@ pub fn scan_target_with_options(target: &Path, opts: &ScanOptions<'_>) -> Result
     Ok(report)
 }
 
+/// Check read-only whether a path inside `root` is tracked by Git.
+pub fn is_git_tracked(root: &Path, rel_path: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["-C", &root.display().to_string(), "ls-files", "--error-unmatch", rel_path])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 /// Append a compact summary entry to `.prism-cache/history.jsonl`.
 pub fn record_history(root: &Path, report: &ScanReport) -> Result<(), String> {
     let dir = root.join(".prism-cache");

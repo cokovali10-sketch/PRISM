@@ -56,6 +56,15 @@ impl ConfusionMatrix {
         }
     }
 
+    pub fn specificity(&self) -> f64 {
+        let den = self.tn + self.fp;
+        if den == 0 {
+            0.0
+        } else {
+            self.tn as f64 / den as f64
+        }
+    }
+
     pub fn to_json(&self) -> String {
         format!(
             "{{\"tp\":{},\"fp\":{},\"tn\":{},\"fn\":{},\"precision\":{:.4},\"recall\":{:.4},\"f1\":{:.4},\"fpr\":{:.4},\"fnr\":{:.4}}}",

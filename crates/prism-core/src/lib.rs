@@ -233,6 +233,27 @@ impl ScanReport {
         }
     }
 
+    pub fn explain_scores(&self) -> String {
+        let mut high_conf = 0usize;
+        let mut med_conf = 0usize;
+        let mut low_conf = 0usize;
+        for f in &self.findings {
+            match f.confidence {
+                Confidence::High => high_conf += 1,
+                Confidence::Medium => med_conf += 1,
+                Confidence::Low => low_conf += 1,
+            }
+        }
+        format!(
+            "{{\"security_score\":{},\"quality_score\":{},\"confidence_counts\":{{\"high\":{},\"medium\":{},\"low\":{}}},\"note\":\"quality_score currently reflects Category::Quality findings only; graph/log/SQLite metrics are reported separately.\"}}",
+            self.summary.security_score,
+            self.summary.quality_score,
+            high_conf,
+            med_conf,
+            low_conf
+        )
+    }
+
     pub fn to_json(&self) -> String {
         let items: Vec<String> = self
             .findings
