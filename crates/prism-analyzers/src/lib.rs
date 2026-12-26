@@ -396,27 +396,58 @@ fn check_sast(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut 
             "Re-enable TLS verification or supply a proper CA bundle.",
         );
     }
-    if lower.contains("dangerouslysetinnerhtml") || lower.contains(".innerhtml =") {
+    if lower.contains("dangerouslysetinnerhtml") {
         push_finding(
             out,
             "PRISM-SAST-XSS",
             Category::Sast,
             Severity::Medium,
             Confidence::Medium,
-            "Potential unsafe HTML injection sink",
+            "Potential unsafe HTML injection sink (dangerouslySetInnerHTML)",
             file,
             line_no,
             &preview,
             "Sanitize untrusted HTML or use safe text rendering APIs.",
         );
+    } else if let Some(eq_pos) = lower.find(".innerhtml =") {
+        let rhs = trimmed[eq_pos + ".innerhtml =".len()..]
+            .trim()
+            .trim_end_matches(';')
+            .trim();
+        let is_static_empty_or_literal = rhs == "''"
+            || rhs == "\"\""
+            || rhs == "``"
+            || ((rhs.starts_with('\'') && rhs.ends_with('\'') && !rhs.contains('+'))
+                || (rhs.starts_with('"') && rhs.ends_with('"') && !rhs.contains('+'))
+                || (rhs.starts_with('`') && rhs.ends_with('`') && !rhs.contains("${")));
+        if !is_static_empty_or_literal {
+            push_finding(
+                out,
+                "PRISM-SAST-XSS",
+                Category::Sast,
+                Severity::Medium,
+                Confidence::Medium,
+                "Dynamic .innerHTML assignment (heuristic XSS sink)",
+                file,
+                line_no,
+                &preview,
+                "Prefer textContent or sanitize dynamic values before assigning to innerHTML.",
+            );
+        }
     }
     let is_comment = lower.starts_with("//")
         || lower.starts_with('#')
         || lower.starts_with("/*")
         || lower.starts_with('*')
         || lower.starts_with("\"\"\"");
+    let is_eval_literal_list = lower.contains("\"eval(\"")
+        || lower.contains("'eval('")
+        || lower.contains("r'eval\\s*\\('")
+        || lower.contains("r\"eval\\s*\\(\"")
+        || lower.contains(".contains(\"eval(\")");
     if lower.contains("eval(")
         && !is_comment
+        && !is_eval_literal_list
         && !lower.contains("ast.literal_eval")
         && !lower.contains("mode=\"eval\"")
         && !lower.contains("fn eval(")
@@ -698,6 +729,25 @@ mod tests {
             .collect();
         assert!(real_ids.contains("PRISM-SEC-OPENAI"));
         assert!(real_ids.contains("PRISM-SEC-AWS"));
+
+        // Static innerHTML and eval literal lists must not trigger false positives.
+        let benign_dom =
+            "el.innerHTML = '';\nbtn.innerHTML = '<b>OK</b>';\nrules = [\"eval(\", \"exec(\"]\n";
+        assert!(analyze_file("ui.js", benign_dom, &all_cats()).is_empty());
+
+        // Dynamic innerHTML interpolation MUST still be flagged.
+        let dyn_dom = "el.innerHTML = `<div>${userInput}</div>`;\n";
+        let dom_ids: HashSet<&str> = analyze_file("ui.js", dyn_dom, &all_cats())
+            .into_iter()
+            .map(|f| {
+                if f.rule_id == "PRISM-SAST-XSS" {
+                    "PRISM-SAST-XSS"
+                } else {
+                    "OTHER"
+                }
+            })
+            .collect();
+        assert!(dom_ids.contains("PRISM-SAST-XSS"));
     }
 
     #[test]
