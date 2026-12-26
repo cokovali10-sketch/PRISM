@@ -9,6 +9,7 @@ use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfile
 use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
 use prism_antivirus::engines::detect_external_engines;
 use prism_antivirus::scan_file_static;
+use prism_c_audit::audit_c_path;
 use prism_core::{json_escape, Category};
 use prism_engine::intelligence::{analyze_root_causes, correlate_findings};
 use prism_engine::os_diag::{run_os_probe, run_security_posture_audit};
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
         "logs" => cmd_logs(&args[1..]),
         "db" => cmd_db(&args[1..]),
         "av" => cmd_av(&args[1..]),
+        "c-audit" => cmd_c_audit(&args[1..]),
         "storage" => cmd_storage(&args[1..]),
         "correlate" => cmd_correlate(&args[1..]),
         "root-causes" => cmd_root_causes(&args[1..]),
@@ -87,6 +89,7 @@ USAGE:\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
     prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
     prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
+    prism c-audit <path> [--json]                         Structural C/Linux kernel vulnerability analyzer\n\
     prism storage [path] [--json]                         Read-only cache, temp, large & duplicate analysis\n\
     prism correlate [path] [--json]                       Cross-analyzer dedup + PageRank risk ranking\n\
     prism root-causes [path] [--json]                     Cluster findings into candidate root causes\n\
@@ -620,6 +623,70 @@ fn cmd_db(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_c_audit(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let findings = match audit_c_path(Path::new(target)) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if args.iter().any(|a| a == "--json") {
+        let items: Vec<String> = findings
+            .iter()
+            .map(|f| {
+                format!(
+                    "{{\"rule_id\":\"{}\",\"severity\":\"{}\",\"file\":\"{}\",\"line\":{},\"title\":\"{}\",\"evidence\":\"{}\"}}",
+                    json_escape(&f.rule_id),
+                    f.severity.as_str(),
+                    json_escape(&f.file),
+                    f.line,
+                    json_escape(&f.title),
+                    json_escape(&f.evidence)
+                )
+            })
+            .collect();
+        println!(
+            "{{\"target\":\"{}\",\"finding_count\":{},\"findings\":[{}]}}",
+            json_escape(target),
+            findings.len(),
+            items.join(",")
+        );
+    } else {
+        println!(
+            "PRISM C/Linux Structural Audit: {} ({} finding(s))",
+            target,
+            findings.len()
+        );
+        for f in findings.iter().take(40) {
+            println!(
+                "  [{}] {} {}:{} — {} | {}",
+                f.severity.as_str().to_uppercase(),
+                f.rule_id,
+                f.file,
+                f.line,
+                f.title,
+                f.evidence
+            );
+        }
+    }
+    if findings.iter().any(|f| {
+        matches!(
+            f.severity,
+            prism_core::Severity::Critical | prism_core::Severity::High
+        )
+    }) {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn cmd_av(args: &[String]) -> ExitCode {
     let Some(file_arg) = args.first().filter(|s| !s.starts_with("--")) else {
         eprintln!("Usage: prism av <file> [--json]");
@@ -869,7 +936,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
             "PRISM Doctor (v{}):\n\
              - [PASS] Analyzers registered : {}\n\
              - [{}] Math engine self-test\n\
-             - [{}] MCP JSON-RPC self-test (17 tools)\n\
+             - [{}] MCP JSON-RPC self-test (18 tools)\n\
              - [INFO] Host: {}/{} ({} CPUs, git={})",
             VERSION,
             builtin_analyzers().len(),
@@ -1087,6 +1154,7 @@ fn mcp_handle_line(line: &str) -> Option<String> {
                 + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
                 + "{\"name\":\"prism_db\",\"description\":\"Read-only SQLite 3 header and consistency diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
                 + "{\"name\":\"prism_antivirus_scan\",\"description\":\"Static read-only PE/ELF/Mach-O, YARA literal, and entropy analysis for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+                + "{\"name\":\"prism_c_audit\",\"description\":\"Structural C/Linux kernel static vulnerability analyzer (7 bug classes).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
                 + "{\"name\":\"prism_storage_scan\",\"description\":\"Read-only cache, temp, large file, and duplicate content analysis.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
                 + "{\"name\":\"prism_recommend\",\"description\":\"Cross-analyzer deduplication and PageRank-weighted risk prioritization.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
                 + "{\"name\":\"prism_root_causes\",\"description\":\"Cluster deduplicated findings into candidate root-cause groups with explicit relation strength.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
@@ -1272,6 +1340,35 @@ fn mcp_dispatch_tool(id: &str, params: Option<&json::Json>) -> String {
             };
             match scan_file_static(Path::new(path)) {
                 Ok(rep) => mcp_text_ok(id, &rep.to_json()),
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_c_audit" => {
+            let Some(path) = arg_str("path") else {
+                return mcp_err(id, -32602, "Missing required parameter: path");
+            };
+            match audit_c_path(Path::new(path)) {
+                Ok(findings) => {
+                    let items: Vec<String> = findings
+                        .iter()
+                        .map(|f| {
+                            format!(
+                                "{{\"rule_id\":\"{}\",\"severity\":\"{}\",\"file\":\"{}\",\"line\":{},\"title\":\"{}\"}}",
+                                json_escape(&f.rule_id),
+                                f.severity.as_str(),
+                                json_escape(&f.file),
+                                f.line,
+                                json_escape(&f.title)
+                            )
+                        })
+                        .collect();
+                    let payload = format!(
+                        "{{\"finding_count\":{},\"findings\":[{}]}}",
+                        findings.len(),
+                        items.join(",")
+                    );
+                    mcp_text_ok(id, &payload)
+                }
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }

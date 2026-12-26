@@ -1,0 +1,69 @@
+//! Differential CVE-style test suite verifying PRISM's structural C/Linux analyzer
+//! catches vulnerable patterns AND stays silent on the patched/fixed versions.
+
+use prism_c_audit::audit_c_source;
+use std::collections::HashSet;
+
+fn rule_ids(code: &str) -> HashSet<String> {
+    audit_c_source("sample.c", code)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect()
+}
+
+#[test]
+fn copy_from_user_unchecked_vs_checked() {
+    let vuln = "int ioctl_handler(void *dst, void __user *src, size_t n) {\n    copy_from_user(dst, src, n);\n    return 0;\n}\n";
+    let fixed = "int ioctl_handler(void *dst, void __user *src, size_t n) {\n    if (copy_from_user(dst, src, n))\n        return -EFAULT;\n    return 0;\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-COPY-USER-UNCHECKED"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-COPY-USER-UNCHECKED"));
+}
+
+#[test]
+fn kmalloc_overflow_vs_kmalloc_array() {
+    let vuln = "void *alloc_objs(size_t count) {\n    return kmalloc(count * sizeof(*obj), GFP_KERNEL);\n}\n";
+    let fixed = "void *alloc_objs(size_t count) {\n    return kmalloc_array(count, sizeof(*obj), GFP_KERNEL);\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-ALLOC-OVERFLOW"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-ALLOC-OVERFLOW"));
+}
+
+#[test]
+fn deref_before_null_check_vs_safe_check() {
+    let vuln = "int start_dev(struct dev *d) {\n    d->ops->start(d);\n    if (!d)\n        return -ENODEV;\n    return 0;\n}\n";
+    let fixed = "int start_dev(struct dev *d) {\n    if (!d)\n        return -ENODEV;\n    d->ops->start(d);\n    return 0;\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-DEREF-BEFORE-CHECK"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-DEREF-BEFORE-CHECK"));
+}
+
+#[test]
+fn unbounded_strcpy_vs_strscpy() {
+    let vuln = "void copy_name(char *dst, const char *src) {\n    strcpy(dst, src);\n}\n";
+    let fixed =
+        "void copy_name(char *dst, const char *src, size_t sz) {\n    strscpy(dst, src, sz);\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-UNBOUNDED-COPY"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-UNBOUNDED-COPY"));
+}
+
+#[test]
+fn cmd_injection_dynamic_vs_constant() {
+    let vuln = "int run(const char *cmd) {\n    return system(cmd);\n}\n";
+    let fixed = "int run(void) {\n    return system(\"/bin/ls\");\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-CMD-INJECTION"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-CMD-INJECTION"));
+}
+
+#[test]
+fn format_string_dynamic_vs_constant() {
+    let vuln = "void log_msg(const char *msg) {\n    printf(msg);\n}\n";
+    let fixed = "void log_msg(const char *msg) {\n    printf(\"%s\", msg);\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-FORMAT-STRING"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-FORMAT-STRING"));
+}
+
+#[test]
+fn double_free_vs_null_after_free() {
+    let vuln = "void drop(void *skb) {\n    kfree(skb);\n    kfree(skb);\n}\n";
+    let fixed = "void drop(void *skb) {\n    kfree(skb);\n    skb = NULL;\n    kfree(skb);\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-DOUBLE-FREE"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-DOUBLE-FREE"));
+}

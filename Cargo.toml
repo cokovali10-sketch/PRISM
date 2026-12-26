@@ -6,12 +6,13 @@ members = [
     "crates/prism-graph",
     "crates/prism-analyzers",
     "crates/prism-antivirus",
+    "crates/prism-c-audit",
     "crates/prism-engine",
     "crates/prism-ui",
     "crates/prism-cli",
 ]
 
 [workspace.package]
-version = "7.0.0"
+version = "8.0.0"
 edition = "2021"
 license = "MIT"

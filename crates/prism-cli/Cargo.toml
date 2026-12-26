@@ -14,5 +14,6 @@ prism-math = { path = "../prism-math" }
 prism-graph = { path = "../prism-graph" }
 prism-analyzers = { path = "../prism-analyzers" }
 prism-antivirus = { path = "../prism-antivirus" }
+prism-c-audit = { path = "../prism-c-audit" }
 prism-engine = { path = "../prism-engine" }
 prism-ui = { path = "../prism-ui" }

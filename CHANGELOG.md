@@ -1,5 +1,13 @@
 # Changelog
 
+## [8.0.0] - 2026-12-27
+### Added
+- New zero-dependency crate **`prism-c-audit`** (9 workspace crates total):
+  - Comment/string-stripping C lexer/tokenizer preserving exact 1-based line numbers (`tokenizer.rs`).
+  - 7 structural C/Linux kernel bug detectors: `PRISM-C-UNBOUNDED-COPY`, `PRISM-C-ALLOC-OVERFLOW`, `PRISM-C-COPY-USER-UNCHECKED`, `PRISM-C-DEREF-BEFORE-CHECK`, `PRISM-C-CMD-INJECTION`, `PRISM-C-FORMAT-STRING`, `PRISM-C-DOUBLE-FREE`.
+  - Differential `vulnerable` / `fixed` CVE-pair test suite (`crates/prism-c-audit/tests/cve_pairs.rs`).
+- New CLI command `prism c-audit <path> [--json]` and MCP tool **`prism_c_audit`** (**18 typed MCP tools** total).
+
 ## [7.0.0] - 2026-12-26
 ### Added
 - Native read-only Windows security posture audit (`prism system --audit`): `SecurityCenter2` antivirus products, Firewall profiles, non-loopback listening ports, and `HKCU\Run` autorun count.
