@@ -1,5 +1,15 @@
 # Changelog
 
+## [6.0.0] - 2026-12-26
+### Added
+- Complete SSRF IP blocking (`is_blocked_ip`) covering private, loopback, link-local, unspecified, multicast, broadcast, CGNAT, IPv6 ULA, and IPv4-mapped IPv6 addresses.
+- `CancellationToken`, `LimitViolation`, and `ScanBudget` enforced inside `collect_scannable_files()`.
+- `RootCauseGroup` clustering and `RelationKind` taxonomy (`prism root-causes`, MCP `prism_root_causes`).
+- Per-rule accuracy breakdown (`evaluate_per_rule()`) and `CaseKind` taxonomy.
+- Scoring calibration test and `explain_scores()` metadata.
+- Safe opt-in `run_external_engine()` for ClamAV and YARA (zero shell interpolation, bounded output, truthful `EngineExecState`).
+- MCP 2.0 expanded to **17 typed tools** (`prism_root_causes`, `prism_architecture`, `prism_score_explain`).
+
 ## [5.1.0] - 2026-12-26
 ### Fixed & Hardened
 - Symlink-loop protection across `prism-engine`, `storage.rs`, `prism-graph`, and `prism-ui` (`file_type().is_symlink()`).

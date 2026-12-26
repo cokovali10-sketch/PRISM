@@ -106,7 +106,11 @@ pub fn analyze_root_causes(report: &ScanReport) -> Vec<RootCauseGroup> {
         })
         .collect();
 
-    groups.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule_id.cmp(&b.rule_id)));
+    groups.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
     groups
 }
 

@@ -10,7 +10,7 @@ use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
 use prism_antivirus::engines::detect_external_engines;
 use prism_antivirus::scan_file_static;
 use prism_core::{json_escape, Category};
-use prism_engine::intelligence::correlate_findings;
+use prism_engine::intelligence::{analyze_root_causes, correlate_findings};
 use prism_engine::os_diag::run_os_probe;
 use prism_engine::scanner::scan_files_parallel;
 use prism_engine::storage::analyze_storage;
@@ -54,6 +54,7 @@ fn main() -> ExitCode {
         "av" => cmd_av(&args[1..]),
         "storage" => cmd_storage(&args[1..]),
         "correlate" => cmd_correlate(&args[1..]),
+        "root-causes" => cmd_root_causes(&args[1..]),
         "accuracy" => cmd_accuracy(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
@@ -86,6 +87,7 @@ USAGE:\n\
     prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
     prism storage [path] [--json]                         Read-only cache, temp, large & duplicate analysis\n\
     prism correlate [path] [--json]                       Cross-analyzer dedup + PageRank risk ranking\n\
+    prism root-causes [path] [--json]                     Cluster findings into candidate root causes\n\
     prism accuracy [--json]                               Evaluate analyzers on labeled corpus (P/R/F1/FPR/FNR)\n\
     prism doctor [--json]                                 PRISM self-diagnostics & runtime integrity check\n\
     prism bench [path]                                    Reproducible latency benchmark (scan/graph/sca)\n\
@@ -529,6 +531,47 @@ fn cmd_storage(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_root_causes(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let scan = match scan_target(Path::new(target), "full", None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let groups = analyze_root_causes(&scan);
+    if args.iter().any(|a| a == "--json") {
+        let items: Vec<String> = groups.iter().map(|g| g.to_json()).collect();
+        println!(
+            "{{\"target\":\"{}\",\"root_cause_count\":{},\"groups\":[{}]}}",
+            json_escape(target),
+            groups.len(),
+            items.join(",")
+        );
+    } else {
+        println!(
+            "PRISM Root Cause Analysis: {} ({} group(s))",
+            target,
+            groups.len()
+        );
+        for g in groups.iter().take(12) {
+            println!(
+                "  [{}] {} — {} finding(s) across {} file(s)",
+                g.relation.as_str(),
+                g.id,
+                g.count,
+                g.affected_files.len()
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_correlate(args: &[String]) -> ExitCode {
     let target = args
         .first()
@@ -644,7 +687,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
             "PRISM Doctor (v{}):\n\
              - [PASS] Analyzers registered : {}\n\
              - [{}] Math engine self-test\n\
-             - [{}] MCP JSON-RPC self-test (14 tools)\n\
+             - [{}] MCP JSON-RPC self-test (17 tools)\n\
              - [INFO] Host: {}/{} ({} CPUs, git={})",
             VERSION,
             builtin_analyzers().len(),
@@ -839,6 +882,9 @@ fn mcp_handle_line(line: &str) -> Option<String> {
                 + "{\"name\":\"prism_antivirus_scan\",\"description\":\"Static read-only PE/ELF/Mach-O, YARA literal, and entropy analysis for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
                 + "{\"name\":\"prism_storage_scan\",\"description\":\"Read-only cache, temp, large file, and duplicate content analysis.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
                 + "{\"name\":\"prism_recommend\",\"description\":\"Cross-analyzer deduplication and PageRank-weighted risk prioritization.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_root_causes\",\"description\":\"Cluster deduplicated findings into candidate root-cause groups with explicit relation strength.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_architecture\",\"description\":\"Return architectural graph summary (nodes, edges, cycles, PageRank hotspots).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_score_explain\",\"description\":\"Explain security_score and quality_score with confidence breakdown.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
                 + "{\"name\":\"prism_health_check\",\"description\":\"Run PRISM doctor self-diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
                 + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
                 + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
@@ -1035,6 +1081,33 @@ fn mcp_dispatch_tool(id: &str, params: Option<&json::Json>) -> String {
                     let intel = correlate_findings(&scan, &graph.top_nodes);
                     mcp_text_ok(id, &intel.to_json())
                 }
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_root_causes" => {
+            let path = arg_str("path").unwrap_or(".");
+            match scan_target(Path::new(path), "full", None) {
+                Ok(scan) => {
+                    let groups = analyze_root_causes(&scan);
+                    let items: Vec<String> = groups.iter().map(|g| g.to_json()).collect();
+                    let payload = format!(
+                        "{{\"root_cause_count\":{},\"groups\":[{}]}}",
+                        groups.len(),
+                        items.join(",")
+                    );
+                    mcp_text_ok(id, &payload)
+                }
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_architecture" => {
+            let path = arg_str("path").unwrap_or(".");
+            mcp_text_ok(id, &analyze_dependency_graph(Path::new(path)).to_json())
+        }
+        "prism_score_explain" => {
+            let path = arg_str("path").unwrap_or(".");
+            match scan_target(Path::new(path), "full", None) {
+                Ok(scan) => mcp_text_ok(id, &scan.explain_scores()),
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
