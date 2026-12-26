@@ -89,3 +89,9 @@ fn use_after_free_vs_null_after_free() {
     assert!(rule_ids(vuln).contains("PRISM-C-USE-AFTER-FREE"));
     assert!(!rule_ids(fixed).contains("PRISM-C-USE-AFTER-FREE"));
 }
+
+#[test]
+fn reassigned_pointer_is_not_double_free() {
+    let safe = "void test_reuse(void) {\n    void *p = malloc(8);\n    free(p);\n    p = malloc(16);\n    free(p);\n}\n";
+    assert!(!rule_ids(safe).contains("PRISM-C-DOUBLE-FREE"));
+}

@@ -56,20 +56,10 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
             _ => {}
         }
 
-        // Detect `ptr = NULL` / `ptr = 0` resetting freed tracking.
-        if i + 2 < toks.len() {
-            if let (TokenKind::Ident(var), TokenKind::Eq, TokenKind::Ident(rhs)) =
-                (&toks[i].kind, &toks[i + 1].kind, &toks[i + 2].kind)
-            {
-                if rhs == "NULL" || rhs == "nullptr" {
-                    freed.remove(var);
-                }
-            } else if let (TokenKind::Ident(var), TokenKind::Eq, TokenKind::Number(num)) =
-                (&toks[i].kind, &toks[i + 1].kind, &toks[i + 2].kind)
-            {
-                if num == "0" {
-                    freed.remove(var);
-                }
+        // Detect `ptr = <expr>` (excluding `==`) resetting freed tracking.
+        if i + 1 < toks.len() && toks[i + 1].kind == TokenKind::Eq {
+            if let TokenKind::Ident(var) = &toks[i].kind {
+                freed.remove(var);
             }
         }
 
