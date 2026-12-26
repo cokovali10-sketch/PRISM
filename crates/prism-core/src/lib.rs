@@ -1,5 +1,6 @@
 //! Core finding model, health scoring, baseline/diff helpers, and JSON/SARIF/Markdown exporters.
 
+pub mod audit_log;
 pub mod metrics;
 pub mod plugin;
 

@@ -168,6 +168,8 @@ fn mcp_stdio_validates_all_17_tools_and_parse_errors() {
         "prism_db",
         "prism_antivirus_scan",
         "prism_c_audit",
+        "prism_policy_check",
+        "prism_obfuscation_scan",
         "prism_storage_scan",
         "prism_recommend",
         "prism_root_causes",

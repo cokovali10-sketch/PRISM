@@ -7,6 +7,7 @@ pub mod eval;
 pub mod expired;
 pub mod iac;
 pub mod logs;
+pub mod obfuscation;
 pub mod sca;
 
 use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
@@ -119,6 +120,14 @@ pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
             version: "1.0.0",
             supported_targets: &["config", "docs", "source"],
         },
+        AnalyzerMeta {
+            id: "prism.obfuscation",
+            name: "Obfuscation & Trojan-Source Detector",
+            description: "Detects Bidi overrides, hidden zero-width Unicode, and base64-encoded secret/injection payloads.",
+            category: Category::AiSafety,
+            version: "1.0.0",
+            supported_targets: &["source", "docs", "prompts"],
+        },
     ]
 }
 
@@ -176,6 +185,10 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
     }
 
     let is_dockerfile = file_name == "dockerfile" || file_name.starts_with("dockerfile.");
+
+    if categories.contains(&Category::AiSafety) {
+        findings.extend(obfuscation::analyze_obfuscation(rel_path, content));
+    }
 
     if categories.contains(&Category::Config) {
         findings.extend(iac::analyze_iac(rel_path, content));

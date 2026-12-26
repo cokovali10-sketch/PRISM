@@ -1,5 +1,14 @@
 # Changelog
 
+## [9.0.0] - 2026-12-27
+### Added (Ecosystem Arsenal ported from user's own tools on D:\)
+- **From `BlackBoxGate`** (`crates/prism-analyzers/src/obfuscation.rs`, 14th analyzer `prism.obfuscation`): Trojan-Source Bidi control detector, zero-width Unicode detector, zero-dep Base64 decoder scanning for hidden prompt-injection/secrets.
+- **From `AgentBox`** (`crates/prism-engine/src/policy.rs`): Command & Safety Policy Gate (`prism policy-check`, MCP `prism_policy_check`).
+- **From `IronGate` / `BlackBoxGate` / `Qorvex`** (`crates/prism-core/src/audit_log.rs`): tamper-evident hash-chained `AuditChain` with `verify_chain()`.
+- **From `MATRIX`** (`crates/prism-engine/src/sandbox.rs`): auto-cleaned isolated verification test environment (`prism test-env`).
+- **From `GoPortScan`** (`crates/prism-engine/src/port_check.rs`): loopback-only TCP listener check (`127.0.0.1`).
+- MCP expanded to **20 typed tools** (+`prism_policy_check`, +`prism_obfuscation_scan`).
+
 ## [8.1.0] - 2026-12-27
 ### Added
 - Rule 9 in `prism-c-audit`: **`PRISM-C-USE-AFTER-FREE`** with differential `vulnerable`/`fixed` test (`use_after_free_vs_null_after_free`).
