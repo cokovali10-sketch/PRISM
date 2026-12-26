@@ -4,6 +4,7 @@ pub mod aho_corasick;
 pub mod db;
 pub mod db_adapters;
 pub mod eval;
+pub mod expired;
 pub mod iac;
 pub mod logs;
 pub mod sca;
@@ -110,6 +111,14 @@ pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
             version: "1.0.0",
             supported_targets: &["sqlite", "postgresql", "mysql", "mariadb", "mongodb", "redis"],
         },
+        AnalyzerMeta {
+            id: "prism.expired",
+            name: "Expired & Stale Data Detector",
+            description: "Flags past-due expiry/valid_until/EOL ISO dates in configurations, certs metadata, and docs.",
+            category: Category::Config,
+            version: "1.0.0",
+            supported_targets: &["config", "docs", "source"],
+        },
     ]
 }
 
@@ -171,6 +180,11 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
     if categories.contains(&Category::Config) {
         findings.extend(iac::analyze_iac(rel_path, content));
         findings.extend(db_adapters::audit_db_configs(rel_path, content));
+        findings.extend(expired::analyze_expired_with_date(
+            rel_path,
+            content,
+            (2026, 12, 26),
+        ));
     }
 
     for (idx, line) in content.lines().enumerate() {

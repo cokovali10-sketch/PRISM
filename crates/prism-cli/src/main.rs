@@ -47,6 +47,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "scan" => cmd_scan(&args[1..]),
+        "suite" => cmd_suite(&args[1..]),
         "self-audit" => cmd_self_audit(&args[1..]),
         "sca" => cmd_sca(&args[1..]),
         "logs" => cmd_logs(&args[1..]),
@@ -80,6 +81,7 @@ fn print_help() {
         "PRISM {} — One scanner. Every target. Zero blind spots.\n\n\
 USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests]\n\
+    prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
     prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
     prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
@@ -104,6 +106,174 @@ USAGE:\n\
     prism version\n",
         VERSION
     );
+}
+
+fn cmd_suite(args: &[String]) -> ExitCode {
+    let group = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "all".to_string());
+    let target = args
+        .iter()
+        .skip(1)
+        .find(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let as_json = args.iter().any(|a| a == "--json");
+    let path = Path::new(target);
+
+    if !matches!(
+        group.as_str(),
+        "vulns" | "flaws" | "malware" | "cache" | "errors" | "all"
+    ) {
+        eprintln!(
+            "Unknown suite '{}'. Valid groups: vulns, flaws, malware, cache, errors, all",
+            group
+        );
+        return ExitCode::from(2);
+    }
+
+    let run_vulns = group == "vulns" || group == "all";
+    let run_flaws = group == "flaws" || group == "all";
+    let run_malware = group == "malware" || group == "all";
+    let run_cache = group == "cache" || group == "all";
+    let run_errors = group == "errors" || group == "all";
+
+    let scan = if run_vulns || run_flaws || run_errors {
+        scan_target(path, "full", None).ok()
+    } else {
+        None
+    };
+
+    let vuln_count = scan
+        .as_ref()
+        .map(|s| {
+            s.findings
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.category,
+                        Category::Secrets | Category::Sast | Category::AiSafety | Category::Privacy
+                    )
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let expired_count = scan
+        .as_ref()
+        .map(|s| {
+            s.findings
+                .iter()
+                .filter(|f| f.rule_id == "PRISM-EXP-DATE")
+                .count()
+        })
+        .unwrap_or(0);
+    let quality_count = scan
+        .as_ref()
+        .map(|s| {
+            s.findings
+                .iter()
+                .filter(|f| f.category == Category::Quality)
+                .count()
+        })
+        .unwrap_or(0);
+    let sec_score = scan.as_ref().map(|s| s.summary.security_score).unwrap_or(0);
+    let qual_score = scan.as_ref().map(|s| s.summary.quality_score).unwrap_or(0);
+
+    let graph = if run_flaws {
+        Some(analyze_dependency_graph(path))
+    } else {
+        None
+    };
+    let cycles = graph.as_ref().map(|g| g.cycles.len()).unwrap_or(0);
+    let max_fan_out = graph.as_ref().map(|g| g.max_fan_out).unwrap_or(0);
+
+    let storage = if run_cache {
+        Some(analyze_storage(path))
+    } else {
+        None
+    };
+    let cache_mb = storage
+        .as_ref()
+        .map(|s| s.cache_bytes as f64 / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
+    let dup_groups = storage.as_ref().map(|s| s.duplicate_groups).unwrap_or(0);
+
+    let av_engines = if run_malware {
+        detect_external_engines()
+    } else {
+        Vec::new()
+    };
+    let av_found = av_engines.iter().filter(|e| e.available).count();
+
+    if as_json {
+        println!(
+            "{{\"suite\":\"{}\",\"target\":\"{}\",\"vulns\":{{\"findings\":{},\"security_score\":{}}},\"flaws\":{{\"quality_findings\":{},\"quality_score\":{},\"cycles\":{},\"max_fan_out\":{}}},\"malware\":{{\"external_engines_detected\":{}}},\"cache\":{{\"cache_mb\":{:.2},\"duplicate_groups\":{}}},\"errors\":{{\"expired_dates\":{}}}}}",
+            json_escape(&group),
+            json_escape(target),
+            vuln_count,
+            sec_score,
+            quality_count,
+            qual_score,
+            cycles,
+            max_fan_out,
+            av_found,
+            cache_mb,
+            dup_groups,
+            expired_count
+        );
+    } else {
+        println!(
+            "PRISM Diagnostic Suite [{}] | target={}",
+            group.to_uppercase(),
+            target
+        );
+        if run_vulns {
+            let tag = if vuln_count == 0 { "PASS" } else { "WARN" };
+            println!(
+                "  [{}] VULNS   : {} security finding(s) | security_score={}/100",
+                tag, vuln_count, sec_score
+            );
+        }
+        if run_flaws {
+            let tag = if cycles == 0 && quality_count == 0 {
+                "PASS"
+            } else {
+                "WARN"
+            };
+            println!(
+                "  [{}] FLAWS   : {} quality item(s) | cycles={} | max_fan_out={} | quality_score={}/100",
+                tag, quality_count, cycles, max_fan_out, qual_score
+            );
+        }
+        if run_malware {
+            let tag = if av_found > 0 { "INFO" } else { "WARN" };
+            println!(
+                "  [{}] MALWARE : {}/3 external AV engines detected (use `prism av <file>` for static PE/ELF/Mach-O/YARA)",
+                tag, av_found
+            );
+        }
+        if run_cache {
+            let tag = if dup_groups == 0 && cache_mb < 100.0 {
+                "PASS"
+            } else {
+                "INFO"
+            };
+            println!(
+                "  [{}] CACHE   : {:.2} MB caches | {} duplicate group(s) (read-only)",
+                tag, cache_mb, dup_groups
+            );
+        }
+        if run_errors {
+            let tag = if expired_count == 0 { "PASS" } else { "WARN" };
+            println!(
+                "  [{}] ERRORS  : {} expired/stale date(s) (use `prism logs <file>` / `prism db <file.sqlite>` for deep checks)",
+                tag, expired_count
+            );
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_scan(args: &[String]) -> ExitCode {

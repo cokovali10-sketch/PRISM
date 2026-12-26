@@ -185,3 +185,21 @@ fn mcp_stdio_validates_all_17_tools_and_parse_errors() {
     assert!(stdout.contains("\"id\":\"rc-1\""));
     assert!(stdout.contains("-32700"));
 }
+
+#[test]
+fn suite_all_outputs_grouped_json_and_detects_expired_dates() {
+    let dir = temp_dir("suite");
+    fs::write(dir.join("cert.toml"), "cert_expires = \"2023-01-15\"\n").unwrap();
+    let out = Command::new(prism_bin())
+        .args(["suite", "all", dir.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"vulns\""));
+    assert!(stdout.contains("\"flaws\""));
+    assert!(stdout.contains("\"malware\""));
+    assert!(stdout.contains("\"cache\""));
+    assert!(stdout.contains("\"expired_dates\":1"));
+    let _ = fs::remove_dir_all(&dir);
+}
