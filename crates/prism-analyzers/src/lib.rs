@@ -28,8 +28,15 @@ pub fn analyze_file(
         );
     }
 
+    let is_generated = matches!(
+        file_name,
+        "cargo.lock" | "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" | "go.sum"
+    ) || file_name.ends_with(".pb.go")
+        || file_name.ends_with(".min.js")
+        || file_name.ends_with(".min.css");
+
     let line_count = content.lines().count();
-    if categories.contains(&Category::Quality) && line_count > 1000 {
+    if categories.contains(&Category::Quality) && !is_generated && line_count > 1000 {
         push_finding(
             &mut findings,
             "PRISM-QUAL-LARGE",
@@ -228,7 +235,22 @@ fn check_sast(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut 
             "Sanitize untrusted HTML or use safe text rendering APIs.",
         );
     }
-    if lower.contains("eval(") && !lower.contains("ast.literal_eval") && !lower.contains("mode=\"eval\"") {
+    let is_comment = lower.starts_with("//")
+        || lower.starts_with('#')
+        || lower.starts_with("/*")
+        || lower.starts_with('*')
+        || lower.starts_with("\"\"\"");
+    if lower.contains("eval(")
+        && !is_comment
+        && !lower.contains("ast.literal_eval")
+        && !lower.contains("mode=\"eval\"")
+        && !lower.contains("fn eval(")
+        && !lower.contains("func eval(")
+        && !lower.contains("no eval()")
+        && !lower.contains("without eval()")
+        && !lower.contains("\"use of eval()")
+        && !lower.contains("eval() can execute")
+    {
         push_finding(
             out,
             "PRISM-SAST-EVAL",
@@ -240,6 +262,76 @@ fn check_sast(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut 
             line_no,
             &preview,
             "Replace eval() with safe parsing (e.g., ast.parse or JSON).",
+        );
+    }
+    if lower.contains("pickle.load(") || lower.contains("pickle.loads(") {
+        push_finding(
+            out,
+            "PRISM-SAST-PICKLE",
+            Category::Sast,
+            Severity::High,
+            Confidence::High,
+            "Unsafe pickle deserialization detected",
+            file,
+            line_no,
+            &preview,
+            "Use JSON or another safe data format instead of pickle for untrusted data.",
+        );
+    }
+    if lower.contains("yaml.load(") && !lower.contains("safeloader") {
+        push_finding(
+            out,
+            "PRISM-SAST-YAML",
+            Category::Sast,
+            Severity::High,
+            Confidence::Medium,
+            "yaml.load() without SafeLoader",
+            file,
+            line_no,
+            &preview,
+            "Use yaml.safe_load() to prevent arbitrary code execution.",
+        );
+    }
+    if lower.contains("debug=true") && !is_comment {
+        push_finding(
+            out,
+            "PRISM-CFG-DEBUG",
+            Category::Config,
+            Severity::Medium,
+            Confidence::Medium,
+            "Debug mode enabled (debug=True)",
+            file,
+            line_no,
+            &preview,
+            "Disable debug mode in production configurations.",
+        );
+    }
+    if (lower.contains("curl ") || lower.contains("wget ")) && lower.contains("| sh") {
+        push_finding(
+            out,
+            "PRISM-CI-PIPE-SH",
+            Category::Config,
+            Severity::High,
+            Confidence::High,
+            "Unverified remote script piped directly to shell",
+            file,
+            line_no,
+            &preview,
+            "Download, inspect, and verify checksums/signatures before executing.",
+        );
+    }
+    if (lower.contains("hashlib.md5(") || lower.contains("hashlib.sha1(")) && !is_comment {
+        push_finding(
+            out,
+            "PRISM-SAST-WEAK-HASH",
+            Category::Sast,
+            Severity::Medium,
+            Confidence::High,
+            "Weak cryptographic hash (MD5/SHA-1)",
+            file,
+            line_no,
+            &preview,
+            "Use SHA-256/SHA-3 for integrity or Argon2/bcrypt for passwords.",
         );
     }
     if lower.contains("access-control-allow-origin") && lower.contains('*') {
@@ -399,5 +491,15 @@ mod tests {
         let css = "https://fonts.googleapis.com/css2?family=Inter:wght@400;600";
         let findings = analyze_file("index.html", css, &all_cats());
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn catches_pickle_weak_hash_and_ignores_fn_eval() {
+        let code = "fn eval(x: i32) {}\n// no eval()\npickle.loads(data)\nhashlib.md5(b'x')\n";
+        let findings = analyze_file("check.py", code, &all_cats());
+        let ids: HashSet<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(!ids.contains("PRISM-SAST-EVAL"));
+        assert!(ids.contains("PRISM-SAST-PICKLE"));
+        assert!(ids.contains("PRISM-SAST-WEAK-HASH"));
     }
 }
