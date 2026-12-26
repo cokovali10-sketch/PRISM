@@ -73,3 +73,11 @@ fn unary_deref_in_realloc_is_not_multiplication() {
     let safe = "void grow(char **buf, size_t *cap) {\n    char *g = realloc(*buf, *cap);\n    if (g) *buf = g;\n}\n";
     assert!(!rule_ids(safe).contains("PRISM-C-ALLOC-OVERFLOW"));
 }
+
+#[test]
+fn unchecked_malloc_vs_checked_malloc() {
+    let vuln = "void f(size_t n) {\n    char *buf = malloc(n);\n    buf[0] = 0;\n}\n";
+    let fixed = "void f(size_t n) {\n    char *buf = malloc(n);\n    if (!buf) return;\n    buf[0] = 0;\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-UNCHECKED-MALLOC"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-UNCHECKED-MALLOC"));
+}

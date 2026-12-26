@@ -9,6 +9,7 @@
 //! 5. `PRISM-C-CMD-INJECTION`: non-literal first argument to `system()`/`popen()`.
 //! 6. `PRISM-C-FORMAT-STRING`: non-literal format argument to `printf`/`fprintf`/`syslog`/`printk`.
 //! 7. `PRISM-C-DOUBLE-FREE`: duplicate `free(p)`/`kfree(p)` in the same scope without `p = NULL`.
+//! 8. `PRISM-C-UNCHECKED-MALLOC`: `malloc`/`calloc`/`kmalloc`/`kzalloc`/`realloc` assignment without a following NULL check.
 
 pub mod tokenizer;
 
@@ -148,6 +149,24 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                                     line,
                                     &format!("{}(... * ...)", name),
                                     "Use `calloc`, `kmalloc_array`, `kcalloc`, or `array_size()`.",
+                                );
+                            }
+                        }
+                        if let Some(lhs) = assigned_lhs_var(&toks, i) {
+                            if !has_null_check_after_stmt(&toks, rp, &lhs) {
+                                push_finding(
+                                    &mut out,
+                                    "PRISM-C-UNCHECKED-MALLOC",
+                                    Severity::Medium,
+                                    Confidence::Medium,
+                                    &format!(
+                                        "Return value of `{}` assigned to `{}` without NULL check",
+                                        name, lhs
+                                    ),
+                                    rel_path,
+                                    line,
+                                    &format!("{} = {}(...)", lhs, name),
+                                    "Check `if (!ptr)` (or `if (ptr == NULL)`) immediately after allocation.",
                                 );
                             }
                         }
@@ -384,6 +403,45 @@ fn has_binary_multiply(arg: &[Token]) -> bool {
                 TokenKind::Ident(_) | TokenKind::Number(_) | TokenKind::RParen
             )
     })
+}
+
+fn assigned_lhs_var(toks: &[Token], call_idx: usize) -> Option<String> {
+    let mut k = call_idx;
+    while k > 0 {
+        k -= 1;
+        if toks[k].kind == TokenKind::Eq {
+            if k > 0 {
+                if let TokenKind::Ident(v) = &toks[k - 1].kind {
+                    return Some(v.clone());
+                }
+            }
+            return None;
+        }
+        if matches!(
+            toks[k].kind,
+            TokenKind::Semi | TokenKind::LBrace | TokenKind::RBrace
+        ) {
+            return None;
+        }
+    }
+    None
+}
+
+fn has_null_check_after_stmt(toks: &[Token], rp: usize, var: &str) -> bool {
+    let Some(semi_rel) = toks[rp..].iter().position(|t| t.kind == TokenKind::Semi) else {
+        return true;
+    };
+    let next = rp + semi_rel + 1;
+    let window = &toks[next..(next + 12).min(toks.len())];
+    if window.len() >= 3
+        && matches!(&window[0].kind, TokenKind::Ident(s) if s == "if")
+        && window[1].kind == TokenKind::LParen
+    {
+        return window
+            .iter()
+            .any(|t| matches!(&t.kind, TokenKind::Ident(s) if s == var));
+    }
+    false
 }
 
 fn is_safe_single_sizeof(arg: &[Token]) -> bool {
