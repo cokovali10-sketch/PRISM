@@ -388,7 +388,11 @@ rescan();
 pub fn serve_ui(target: &Path, port: u16) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {} failed: {}", addr, e))?;
-    eprintln!("PRISM Glass UI listening on http://{} (target: {})", addr, target.display());
+    eprintln!(
+        "PRISM Glass UI listening on http://{} (target: {})",
+        addr,
+        target.display()
+    );
     for stream in listener.incoming().flatten() {
         let _ = handle_conn(stream, target);
     }
@@ -403,16 +407,26 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
             let preset = qparam(query, "preset").unwrap_or_else(|| "full".to_string());
             match scan_target(scan_path, &preset, None) {
                 Ok(r) => ("200 OK", "application/json", r.to_json()),
-                Err(e) => ("500 Internal Server Error", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                Err(e) => (
+                    "500 Internal Server Error",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                ),
             }
         }
         "/api/export" => {
             let preset = qparam(query, "preset").unwrap_or_else(|| "full".to_string());
             let format = qparam(query, "format").unwrap_or_else(|| "sarif".to_string());
             match scan_target(scan_path, &preset, None) {
-                Ok(r) if format == "md" => ("200 OK", "text/markdown; charset=utf-8", r.to_markdown()),
+                Ok(r) if format == "md" => {
+                    ("200 OK", "text/markdown; charset=utf-8", r.to_markdown())
+                }
                 Ok(r) => ("200 OK", "application/json", r.to_sarif("1.0.0")),
-                Err(e) => ("500 Internal Server Error", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                Err(e) => (
+                    "500 Internal Server Error",
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                ),
             }
         }
         "/api/graph" => {
@@ -431,25 +445,45 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
         "/api/logs" => {
             let log_path = qparam(query, "path").unwrap_or_default();
             if log_path.is_empty() {
-                ("400 Bad Request", "application/json", "{\"error\":\"missing path parameter\"}".to_string())
+                (
+                    "400 Bad Request",
+                    "application/json",
+                    "{\"error\":\"missing path parameter\"}".to_string(),
+                )
             } else {
                 match analyze_log_file(Path::new(&log_path)) {
                     Ok(rep) => ("200 OK", "application/json", rep.to_json()),
-                    Err(e) => ("400 Bad Request", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                    Err(e) => (
+                        "400 Bad Request",
+                        "application/json",
+                        format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                    ),
                 }
             }
         }
         "/api/analyzers" => ("200 OK", "application/json", analyzers_to_json()),
-        "/api/system" => ("200 OK", "application/json", collect_system_info().to_json()),
+        "/api/system" => (
+            "200 OK",
+            "application/json",
+            collect_system_info().to_json(),
+        ),
         "/api/os-probe" => ("200 OK", "application/json", run_os_probe().to_json()),
-        "/api/storage" => ("200 OK", "application/json", analyze_storage(scan_path).to_json()),
+        "/api/storage" => (
+            "200 OK",
+            "application/json",
+            analyze_storage(scan_path).to_json(),
+        ),
         "/api/correlate" => match scan_target(scan_path, "full", None) {
             Ok(scan) => {
                 let graph = analyze_dependency_graph(scan_path);
                 let intel = correlate_findings(&scan, &graph.top_nodes);
                 ("200 OK", "application/json", intel.to_json())
             }
-            Err(e) => ("500 Internal Server Error", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            Err(e) => (
+                "500 Internal Server Error",
+                "application/json",
+                format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+            ),
         },
         "/api/entropy" => {
             let mut sample = Vec::new();
@@ -466,7 +500,10 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
             (
                 "200 OK",
                 "application/json",
-                format!("{{\"entropy\":{:.6},\"diversity\":{:.6},\"windows\":[{}]}}", h, div, win_json),
+                format!(
+                    "{{\"entropy\":{:.6},\"diversity\":{:.6},\"windows\":[{}]}}",
+                    h, div, win_json
+                ),
             )
         }
         "/api/env" => {
@@ -476,16 +513,28 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
                 let sens = ["key", "secret", "token", "password", "pass", "auth", "cred"]
                     .iter()
                     .any(|m| kl.contains(m));
-                items.push(format!("{{\"name\":\"{}\",\"sensitive\":{}}}", json_escape(&k), sens));
+                items.push(format!(
+                    "{{\"name\":\"{}\",\"sensitive\":{}}}",
+                    json_escape(&k),
+                    sens
+                ));
             }
             items.sort();
-            ("200 OK", "application/json", format!("[{}]", items.join(",")))
+            (
+                "200 OK",
+                "application/json",
+                format!("[{}]", items.join(",")),
+            )
         }
         "/api/url-scan" => {
             let url = qparam(query, "url").unwrap_or_default();
             ("200 OK", "application/json", audit_http_url(&url))
         }
-        _ => ("404 Not Found", "application/json", "{\"error\":\"not found\"}".to_string()),
+        _ => (
+            "404 Not Found",
+            "application/json",
+            "{\"error\":\"not found\"}".to_string(),
+        ),
     }
 }
 
@@ -506,7 +555,9 @@ fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
         }
         return;
     }
-    let Ok(entries) = std::fs::read_dir(path) else { return };
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
     for entry in entries.flatten() {
         if out.len() >= limit {
             break;
@@ -527,7 +578,8 @@ fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
 fn audit_http_url(url: &str) -> String {
     use std::net::ToSocketAddrs;
     let Some(rest) = url.strip_prefix("http://") else {
-        return "{\"error\":\"Provide an authorized http:// URL (e.g. http://127.0.0.1:8788)\"}".to_string();
+        return "{\"error\":\"Provide an authorized http:// URL (e.g. http://127.0.0.1:8788)\"}"
+            .to_string();
     };
     let (host_port, req_path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -542,13 +594,18 @@ fn audit_http_url(url: &str) -> String {
         format!("{}:80", host_port)
     };
     let Ok(addrs) = addr_str.to_socket_addrs() else {
-        return format!("{{\"error\":\"Failed to resolve {}\"}}", json_escape(&addr_str));
+        return format!(
+            "{{\"error\":\"Failed to resolve {}\"}}",
+            json_escape(&addr_str)
+        );
     };
     let mut selected = None;
     for sa in addrs {
         let ip = sa.ip();
         let blocked = match ip {
-            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
+            std::net::IpAddr::V4(v4) => {
+                v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+            }
             std::net::IpAddr::V6(v6) => v6.is_unspecified(),
         };
         if blocked {
@@ -562,11 +619,17 @@ fn audit_http_url(url: &str) -> String {
         return "{\"error\":\"No valid socket address resolved\"}".to_string();
     };
     let Ok(mut stream) = TcpStream::connect_timeout(&target_addr, Duration::from_secs(3)) else {
-        return format!("{{\"error\":\"Failed to connect to {}\"}}", json_escape(&addr_str));
+        return format!(
+            "{{\"error\":\"Failed to connect to {}\"}}",
+            json_escape(&addr_str)
+        );
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-    let req = format!("GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", req_path, host_port);
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        req_path, host_port
+    );
     if stream.write_all(req.as_bytes()).is_err() {
         return "{\"error\":\"Failed to send request\"}".to_string();
     }
@@ -575,7 +638,9 @@ fn audit_http_url(url: &str) -> String {
     let mut chunk = [0u8; 1024];
     let mut raw = String::new();
     while buf.len() < 16 * 1024 {
-        let Ok(n) = stream.read(&mut chunk) else { break };
+        let Ok(n) = stream.read(&mut chunk) else {
+            break;
+        };
         if n == 0 {
             break;
         }
@@ -603,17 +668,29 @@ fn audit_http_url(url: &str) -> String {
                 "{{\"name\":\"{}\",\"ok\":{},\"detail\":\"{}\"}}",
                 label,
                 ok,
-                if ok { "Header present" } else { "Header missing" }
+                if ok {
+                    "Header present"
+                } else {
+                    "Header missing"
+                }
             )
         })
         .collect();
-    format!("{{\"url\":\"{}\",\"checks\":[{}]}}", json_escape(url), json_checks.join(","))
+    format!(
+        "{{\"url\":\"{}\",\"checks\":[{}]}}",
+        json_escape(url),
+        json_checks.join(",")
+    )
 }
 
 fn qparam(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        if k == key { Some(pct_decode(v)) } else { None }
+        if k == key {
+            Some(pct_decode(v))
+        } else {
+            None
+        }
     })
 }
 
@@ -655,16 +732,24 @@ fn handle_conn(mut stream: TcpStream, scan_path: &Path) -> std::io::Result<()> {
             }
         }
     }
-    let cross_origin = origin_header.as_deref().is_some_and(|o| {
-        !o.starts_with("http://127.0.0.1") && !o.starts_with("http://localhost")
-    });
+    let cross_origin = origin_header
+        .as_deref()
+        .is_some_and(|o| !o.starts_with("http://127.0.0.1") && !o.starts_with("http://localhost"));
     let parts: Vec<&str> = req_line.split_whitespace().collect();
     let (status, ct, body) = if cross_origin {
-        ("403 Forbidden", "application/json", "{\"error\":\"cross-origin request blocked\"}".to_string())
+        (
+            "403 Forbidden",
+            "application/json",
+            "{\"error\":\"cross-origin request blocked\"}".to_string(),
+        )
     } else if parts.len() >= 2 && parts[0] == "GET" {
         dispatch(parts[1], scan_path)
     } else {
-        ("405 Method Not Allowed", "application/json", "{\"error\":\"method not allowed\"}".to_string())
+        (
+            "405 Method Not Allowed",
+            "application/json",
+            "{\"error\":\"method not allowed\"}".to_string(),
+        )
     };
     let resp = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{}",

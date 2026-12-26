@@ -75,7 +75,9 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn skip_ws(&mut self) {
-        while self.pos < self.src.len() && matches!(self.src[self.pos], b' ' | b'\t' | b'\r' | b'\n') {
+        while self.pos < self.src.len()
+            && matches!(self.src[self.pos], b' ' | b'\t' | b'\r' | b'\n')
+        {
             self.pos += 1;
         }
     }
@@ -89,7 +91,10 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             Ok(())
         } else {
-            Err(format!("expected '{}' at offset {}", expected as char, self.pos))
+            Err(format!(
+                "expected '{}' at offset {}",
+                expected as char, self.pos
+            ))
         }
     }
 
@@ -106,7 +111,10 @@ impl<'a> Parser<'a> {
             Some(b'f') => self.parse_lit(b"false", Json::Bool(false)),
             Some(b'n') => self.parse_lit(b"null", Json::Null),
             Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
-            Some(c) => Err(format!("unexpected byte '{}' at offset {}", c as char, self.pos)),
+            Some(c) => Err(format!(
+                "unexpected byte '{}' at offset {}",
+                c as char, self.pos
+            )),
             None => Err("unexpected end of JSON input".to_string()),
         }
     }
@@ -179,7 +187,11 @@ impl<'a> Parser<'a> {
             match b {
                 b'"' => return Ok(out),
                 b'\\' => {
-                    let esc = self.src.get(self.pos).copied().ok_or("unterminated escape")?;
+                    let esc = self
+                        .src
+                        .get(self.pos)
+                        .copied()
+                        .ok_or("unterminated escape")?;
                     self.pos += 1;
                     match esc {
                         b'"' => out.push('"'),
@@ -237,12 +249,17 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         while self.pos < self.src.len()
-            && matches!(self.src[self.pos], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+            && matches!(
+                self.src[self.pos],
+                b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
+            )
         {
             self.pos += 1;
         }
         let s = std::str::from_utf8(&self.src[start..self.pos]).map_err(|_| "invalid number")?;
-        let n = s.parse::<f64>().map_err(|_| format!("invalid number '{}'", s))?;
+        let n = s
+            .parse::<f64>()
+            .map_err(|_| format!("invalid number '{}'", s))?;
         Ok(Json::Number(n))
     }
 }
@@ -259,7 +276,10 @@ mod tests {
         assert_eq!(v.get("method").and_then(Json::as_str), Some("tools/call"));
         let args = v.get("params").unwrap().get("arguments").unwrap();
         assert_eq!(args.get("path").and_then(Json::as_str), Some("a\\b\"c"));
-        assert_eq!(args.get("exclude_tests").and_then(Json::as_bool), Some(true));
+        assert_eq!(
+            args.get("exclude_tests").and_then(Json::as_bool),
+            Some(true)
+        );
     }
 
     #[test]

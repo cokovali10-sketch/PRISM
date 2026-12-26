@@ -1,5 +1,28 @@
 # Changelog
 
+## [5.1.0] - 2026-12-26
+### Fixed & Hardened
+- Symlink-loop protection across `prism-engine`, `storage.rs`, `prism-graph`, and `prism-ui` (`file_type().is_symlink()`).
+- Added `SymlinkPolicy` (`NeverFollow` default) and `ResourceLimits` (`crates/prism-engine/src/limits.rs`).
+- Bounded `File::take()` reads in `prism-ui::collect_sample_bytes()`.
+- SSRF guard (all resolved DNS IPs checked), userinfo rejection, 3 s timeouts, 16 KiB header read cap, and `Origin` header check (`403`) in `prism-ui`.
+- Replaced MCP substring parsing with a strict RFC 8259 JSON parser (`crates/prism-cli/src/json.rs`), returning `-32700` on invalid JSON and preserving string/numeric/null IDs.
+- Fixed `eval.rs` FP accounting so extra unexpected rules on positive fixtures are counted as `FP`.
+- Wired `scan_files_parallel()` directly into `scan_target_with_options()`.
+- Added byte-for-byte confirmation (`files_byte_equal`) for duplicate detection in `storage.rs`.
+- Added `explain_scores()`, `ConfusionMatrix::specificity()`, `EngineExecState`, and read-only `is_git_tracked()`.
+- Updated Markdown/history exports with `security_score` / `quality_score` and synced `README.md` to `5.1.0`.
+
+## [5.0.0] - 2026-12-26
+### Added
+- Split `security_score`/`security_grade` and `quality_score`/`quality_grade` in `prism-core`.
+- Labeled accuracy corpus (`prism accuracy`) and external AV engine availability detector (`prism doctor`).
+
+## [4.0.0] - 2026-12-26
+### Added
+- `prism-antivirus` crate (PE/ELF/Mach-O headers, YARA-style matcher, entropy, honest verdict taxonomy).
+- `storage.rs`, `intelligence.rs`, `os_diag.rs`, `plugin.rs`, `metrics.rs`, `db_adapters.rs`, `prism bench --scale`, CLI integration tests, 3-OS CI matrix.
+
 ## [3.0.0] - 2026-12-26
 ### Added
 - `Analyzer` trait & `AnalyzerMeta` registry in `prism-core` / `prism-analyzers` (11 registered analyzers).

@@ -21,31 +21,73 @@ pub fn audit_db_configs(rel_path: &str, content: &str) -> Vec<Finding> {
     for (idx, line) in content.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") || trimmed.contains("prism-ignore") {
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("//")
+            || trimmed.contains("prism-ignore")
+        {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
         let preview: String = trimmed.chars().take(80).collect();
 
         if lower.contains("sslmode=disable") {
-            push(&mut out, "PRISM-DB-NO-TLS", Severity::High, Confidence::High,
-                "Database connection disables TLS (sslmode=disable)", rel_path, lineno, &preview,
-                "Use sslmode=require or sslmode=verify-full for encrypted database transport.");
+            push(
+                &mut out,
+                "PRISM-DB-NO-TLS",
+                Severity::High,
+                Confidence::High,
+                "Database connection disables TLS (sslmode=disable)",
+                rel_path,
+                lineno,
+                &preview,
+                "Use sslmode=require or sslmode=verify-full for encrypted database transport.",
+            );
         }
-        if lower.contains("ssl=false") && (lower.contains("mysql") || lower.contains("mariadb") || lower.contains("postgres")) {
-            push(&mut out, "PRISM-DB-NO-TLS", Severity::High, Confidence::Medium,
-                "Database connection explicitly sets ssl=false", rel_path, lineno, &preview,
-                "Enable TLS/SSL verification for database connections.");
+        if lower.contains("ssl=false")
+            && (lower.contains("mysql") || lower.contains("mariadb") || lower.contains("postgres"))
+        {
+            push(
+                &mut out,
+                "PRISM-DB-NO-TLS",
+                Severity::High,
+                Confidence::Medium,
+                "Database connection explicitly sets ssl=false",
+                rel_path,
+                lineno,
+                &preview,
+                "Enable TLS/SSL verification for database connections.",
+            );
         }
         if lower.contains("mongodb://") && lower.contains("tls=false") {
-            push(&mut out, "PRISM-DB-MONGO-NOTLS", Severity::High, Confidence::High,
-                "MongoDB URI disables TLS (tls=false)", rel_path, lineno, &preview,
-                "Remove tls=false or switch to mongodb+srv:// with TLS enabled.");
+            push(
+                &mut out,
+                "PRISM-DB-MONGO-NOTLS",
+                Severity::High,
+                Confidence::High,
+                "MongoDB URI disables TLS (tls=false)",
+                rel_path,
+                lineno,
+                &preview,
+                "Remove tls=false or switch to mongodb+srv:// with TLS enabled.",
+            );
         }
-        if lower.contains("redis://") && !lower.contains("localhost") && !lower.contains("127.0.0.1") && !lower.contains("rediss://") {
-            push(&mut out, "PRISM-DB-REDIS-PLAIN", Severity::Medium, Confidence::Medium,
-                "Non-local Redis connection uses plaintext redis:// scheme", rel_path, lineno, &preview,
-                "Use rediss:// (TLS) for remote Redis instances.");
+        if lower.contains("redis://")
+            && !lower.contains("localhost")
+            && !lower.contains("127.0.0.1")
+            && !lower.contains("rediss://")
+        {
+            push(
+                &mut out,
+                "PRISM-DB-REDIS-PLAIN",
+                Severity::Medium,
+                Confidence::Medium,
+                "Non-local Redis connection uses plaintext redis:// scheme",
+                rel_path,
+                lineno,
+                &preview,
+                "Use rediss:// (TLS) for remote Redis instances.",
+            );
         }
     }
     out

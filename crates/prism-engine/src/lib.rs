@@ -141,7 +141,11 @@ pub fn preset_categories(preset: &str) -> HashSet<Category> {
 }
 
 /// Scan a file or directory recursively and return a normalized [`ScanReport`].
-pub fn scan_target(target: &Path, preset: &str, baseline_path: Option<&Path>) -> Result<ScanReport, String> {
+pub fn scan_target(
+    target: &Path,
+    preset: &str,
+    baseline_path: Option<&Path>,
+) -> Result<ScanReport, String> {
     let cfg = PrismConfig::load(target);
     let opts = ScanOptions {
         preset,
@@ -153,7 +157,10 @@ pub fn scan_target(target: &Path, preset: &str, baseline_path: Option<&Path>) ->
 }
 
 /// Scan a file or directory recursively using explicit [`ScanOptions`].
-pub fn scan_target_with_options(target: &Path, opts: &ScanOptions<'_>) -> Result<ScanReport, String> {
+pub fn scan_target_with_options(
+    target: &Path,
+    opts: &ScanOptions<'_>,
+) -> Result<ScanReport, String> {
     if !target.exists() {
         return Err(format!("target does not exist: {}", target.display()));
     }
@@ -219,7 +226,13 @@ pub fn scan_target_with_options(target: &Path, opts: &ScanOptions<'_>) -> Result
 /// Check read-only whether a path inside `root` is tracked by Git.
 pub fn is_git_tracked(root: &Path, rel_path: &str) -> bool {
     std::process::Command::new("git")
-        .args(["-C", &root.display().to_string(), "ls-files", "--error-unmatch", rel_path])
+        .args([
+            "-C",
+            &root.display().to_string(),
+            "ls-files",
+            "--error-unmatch",
+            rel_path,
+        ])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -324,7 +337,9 @@ fn collect_scannable_files(
     exclude_tests: bool,
     out: &mut Vec<std::path::PathBuf>,
 ) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
@@ -332,7 +347,10 @@ fn collect_scannable_files(
         }
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if ignores.iter().any(|ig| name == ig || path.display().to_string().contains(ig)) {
+        if ignores
+            .iter()
+            .any(|ig| name == ig || path.display().to_string().contains(ig))
+        {
             continue;
         }
         if ft.is_dir() {
@@ -342,7 +360,11 @@ fn collect_scannable_files(
             collect_scannable_files(root, &path, ignores, exclude_tests, out);
         } else if ft.is_file() {
             if exclude_tests {
-                let rel = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
                 if is_test_path(&rel) {
                     continue;
                 }

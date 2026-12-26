@@ -50,7 +50,9 @@ pub fn scan_files_parallel(
     let cpu_count = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    let workers = requested_workers.clamp(1, cpu_count.max(1)).min(files.len().max(1));
+    let workers = requested_workers
+        .clamp(1, cpu_count.max(1))
+        .min(files.len().max(1));
 
     let next_idx = Mutex::new(0usize);
     let results: Mutex<Vec<Finding>> = Mutex::new(Vec::new());
@@ -121,7 +123,11 @@ pub fn scan_files_parallel(
     });
 
     let mut findings = results.into_inner().unwrap_or_default();
-    findings.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.file.cmp(&b.file)));
+    findings.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then_with(|| a.file.cmp(&b.file))
+    });
     let final_stats = stats.into_inner().unwrap_or_default();
     let report = ScanReport::build(
         root.display().to_string(),

@@ -130,7 +130,9 @@ pub fn analyze_storage(root: &Path) -> StorageReport {
             // Confirm exact byte-for-byte equality to eliminate hash-collision false positives.
             let mut confirmed: Vec<String> = Vec::new();
             for cand in group {
-                if confirmed.is_empty() || files_byte_equal(&root.join(&confirmed[0]), &root.join(&cand)) {
+                if confirmed.is_empty()
+                    || files_byte_equal(&root.join(&confirmed[0]), &root.join(&cand))
+                {
                     confirmed.push(cand);
                 }
             }
@@ -158,7 +160,9 @@ fn walk_storage(
     rep: &mut StorageReport,
     by_size: &mut HashMap<u64, Vec<String>>,
 ) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
@@ -217,7 +221,9 @@ fn walk_storage(
 
 fn dir_size_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
-    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
@@ -289,7 +295,10 @@ mod tests {
         assert!(rep.cache_bytes >= 6);
         assert!(rep.temp_bytes >= 4);
         assert_eq!(rep.duplicate_groups, 1);
-        assert!(dir.join("old.tmp").exists(), "storage analyzer must never delete files");
+        assert!(
+            dir.join("old.tmp").exists(),
+            "storage analyzer must never delete files"
+        );
         assert!(rep.to_json().contains("\"read_only\":true"));
 
         let _ = fs::remove_dir_all(&dir);

@@ -45,7 +45,8 @@ impl SqliteReport {
 
 /// Inspect a SQLite 3 file header on disk without loading the full database.
 pub fn inspect_sqlite_file(path: &Path) -> Result<SqliteReport, String> {
-    let mut f = File::open(path).map_err(|e| format!("failed to open {}: {}", path.display(), e))?;
+    let mut f =
+        File::open(path).map_err(|e| format!("failed to open {}: {}", path.display(), e))?;
     let file_size = f
         .metadata()
         .map_err(|e| format!("failed to stat {}: {}", path.display(), e))?
@@ -57,19 +58,28 @@ pub fn inspect_sqlite_file(path: &Path) -> Result<SqliteReport, String> {
     if n < 100 {
         return Err(format!("file too small for SQLite 3 header ({} bytes)", n));
     }
-    Ok(inspect_sqlite_header(&path.display().to_string(), file_size, &header))
+    Ok(inspect_sqlite_header(
+        &path.display().to_string(),
+        file_size,
+        &header,
+    ))
 }
 
 /// Parse the 100-byte SQLite 3 header buffer.
 pub fn inspect_sqlite_header(label: &str, file_size: u64, header: &[u8; 100]) -> SqliteReport {
     let valid_magic = &header[0..16] == SQLITE_MAGIC;
     let raw_page = u16::from_be_bytes([header[16], header[17]]);
-    let page_size = if raw_page == 1 { 65_536 } else { u32::from(raw_page) };
+    let page_size = if raw_page == 1 {
+        65_536
+    } else {
+        u32::from(raw_page)
+    };
     let write_version = header[18];
     let read_version = header[19];
     let page_count_header = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
     let expected_size_bytes = u64::from(page_count_header) * u64::from(page_size);
-    let size_consistent = valid_magic && (page_count_header == 0 || expected_size_bytes == file_size);
+    let size_consistent =
+        valid_magic && (page_count_header == 0 || expected_size_bytes == file_size);
     let enc_code = u32::from_be_bytes([header[56], header[57], header[58], header[59]]);
     let text_encoding = match enc_code {
         1 => "UTF-8",

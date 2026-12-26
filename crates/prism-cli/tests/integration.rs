@@ -69,7 +69,11 @@ fn av_storage_and_correlate_commands_work_end_to_end() {
         .args(["av", susp.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
-    assert!(av.status.success(), "stderr: {}", String::from_utf8_lossy(&av.stderr));
+    assert!(
+        av.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&av.stderr)
+    );
     assert!(String::from_utf8_lossy(&av.stdout).contains("suspicious"));
 
     let stor = Command::new(prism_bin())
@@ -102,7 +106,11 @@ fn mcp_stdio_handles_health_check_and_tools_list() {
 
     {
         let stdin = child.stdin.as_mut().unwrap();
-        writeln!(stdin, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}").unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}"
+        )
+        .unwrap();
         writeln!(stdin, "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"prism_health_check\"}}}}").unwrap();
     }
 

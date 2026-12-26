@@ -25,62 +25,145 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
 
         if is_k8s {
             if lower.contains("privileged:") && lower.contains("true") {
-                push(&mut out, "PRISM-K8S-PRIV", Severity::Critical, Confidence::High,
-                    "Kubernetes container runs in privileged mode", rel_path, lineno, &preview,
-                    "Set securityContext.privileged: false and grant only required capabilities.");
+                push(
+                    &mut out,
+                    "PRISM-K8S-PRIV",
+                    Severity::Critical,
+                    Confidence::High,
+                    "Kubernetes container runs in privileged mode",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Set securityContext.privileged: false and grant only required capabilities.",
+                );
             }
             if lower.contains("hostnetwork:") && lower.contains("true") {
-                push(&mut out, "PRISM-K8S-HOSTNET", Severity::High, Confidence::High,
-                    "Kubernetes pod uses hostNetwork: true", rel_path, lineno, &preview,
-                    "Avoid sharing the host network namespace unless strictly required.");
+                push(
+                    &mut out,
+                    "PRISM-K8S-HOSTNET",
+                    Severity::High,
+                    Confidence::High,
+                    "Kubernetes pod uses hostNetwork: true",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Avoid sharing the host network namespace unless strictly required.",
+                );
             }
             if lower.contains("hostpid:") && lower.contains("true") {
-                push(&mut out, "PRISM-K8S-HOSTPID", Severity::High, Confidence::High,
-                    "Kubernetes pod uses hostPID: true", rel_path, lineno, &preview,
-                    "Remove hostPID: true to isolate container processes from the host.");
+                push(
+                    &mut out,
+                    "PRISM-K8S-HOSTPID",
+                    Severity::High,
+                    Confidence::High,
+                    "Kubernetes pod uses hostPID: true",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Remove hostPID: true to isolate container processes from the host.",
+                );
             }
             if lower.contains("runasuser:") && lower.ends_with(" 0") {
-                push(&mut out, "PRISM-K8S-ROOT", Severity::High, Confidence::Medium,
-                    "Kubernetes container configured to run as UID 0 (root)", rel_path, lineno, &preview,
-                    "Set runAsNonRoot: true and a non-zero runAsUser.");
+                push(
+                    &mut out,
+                    "PRISM-K8S-ROOT",
+                    Severity::High,
+                    Confidence::Medium,
+                    "Kubernetes container configured to run as UID 0 (root)",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Set runAsNonRoot: true and a non-zero runAsUser.",
+                );
             }
             let k8s_line = lower.strip_prefix("- ").unwrap_or(&lower);
             if k8s_line.starts_with("image:") && k8s_line.contains(":latest") {
-                push(&mut out, "PRISM-K8S-LATEST", Severity::Medium, Confidence::High,
-                    "Kubernetes manifest uses mutable :latest image tag", rel_path, lineno, &preview,
-                    "Pin container images to an immutable version tag or SHA-256 digest.");
+                push(
+                    &mut out,
+                    "PRISM-K8S-LATEST",
+                    Severity::Medium,
+                    Confidence::High,
+                    "Kubernetes manifest uses mutable :latest image tag",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Pin container images to an immutable version tag or SHA-256 digest.",
+                );
             }
         }
 
         if is_tf {
-            if lower.contains("0.0.0.0/0") && (lower.contains("cidr") || lower.contains("ingress")) {
-                push(&mut out, "PRISM-TF-OPEN-CIDR", Severity::High, Confidence::Medium,
-                    "Terraform rule allows wide-open 0.0.0.0/0 CIDR", rel_path, lineno, &preview,
-                    "Restrict CIDR blocks to the minimum required IP range.");
+            if lower.contains("0.0.0.0/0") && (lower.contains("cidr") || lower.contains("ingress"))
+            {
+                push(
+                    &mut out,
+                    "PRISM-TF-OPEN-CIDR",
+                    Severity::High,
+                    Confidence::Medium,
+                    "Terraform rule allows wide-open 0.0.0.0/0 CIDR",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Restrict CIDR blocks to the minimum required IP range.",
+                );
             }
             if lower.contains("publicly_accessible") && lower.contains("true") {
-                push(&mut out, "PRISM-TF-PUBLIC", Severity::High, Confidence::High,
-                    "Terraform resource marked publicly_accessible = true", rel_path, lineno, &preview,
-                    "Keep databases and internal resources private behind VPC/subnets.");
+                push(
+                    &mut out,
+                    "PRISM-TF-PUBLIC",
+                    Severity::High,
+                    Confidence::High,
+                    "Terraform resource marked publicly_accessible = true",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Keep databases and internal resources private behind VPC/subnets.",
+                );
             }
             if lower.contains("encrypted") && lower.contains("false") {
-                push(&mut out, "PRISM-TF-UNENC", Severity::High, Confidence::High,
-                    "Terraform resource disables encryption at rest", rel_path, lineno, &preview,
-                    "Enable encryption (encrypted = true) with managed KMS keys.");
+                push(
+                    &mut out,
+                    "PRISM-TF-UNENC",
+                    Severity::High,
+                    Confidence::High,
+                    "Terraform resource disables encryption at rest",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Enable encryption (encrypted = true) with managed KMS keys.",
+                );
             }
         }
 
         if is_gha {
             if lower.contains("permissions:") && lower.contains("write-all") {
-                push(&mut out, "PRISM-GHA-WRITEALL", Severity::High, Confidence::High,
-                    "GitHub Actions workflow grants permissions: write-all", rel_path, lineno, &preview,
-                    "Apply least-privilege permissions (e.g. contents: read).");
+                push(
+                    &mut out,
+                    "PRISM-GHA-WRITEALL",
+                    Severity::High,
+                    Confidence::High,
+                    "GitHub Actions workflow grants permissions: write-all",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Apply least-privilege permissions (e.g. contents: read).",
+                );
             }
             let gha_line = lower.strip_prefix("- ").unwrap_or(&lower);
-            if gha_line.starts_with("uses:") && (gha_line.ends_with("@main") || gha_line.ends_with("@master")) {
-                push(&mut out, "PRISM-GHA-UNPINNED", Severity::Medium, Confidence::High,
-                    "GitHub Actions step references mutable branch (@main/@master)", rel_path, lineno, &preview,
-                    "Pin third-party actions to a full commit SHA.");
+            if gha_line.starts_with("uses:")
+                && (gha_line.ends_with("@main") || gha_line.ends_with("@master"))
+            {
+                push(
+                    &mut out,
+                    "PRISM-GHA-UNPINNED",
+                    Severity::Medium,
+                    Confidence::High,
+                    "GitHub Actions step references mutable branch (@main/@master)",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Pin third-party actions to a full commit SHA.",
+                );
             }
             if lower.contains("pull_request_target") {
                 push(&mut out, "PRISM-GHA-PRTARGET", Severity::Medium, Confidence::Medium,
@@ -140,7 +223,8 @@ mod tests {
         assert!(ids2.contains("PRISM-TF-PUBLIC"));
         assert!(ids2.contains("PRISM-TF-UNENC"));
 
-        let gha = "on: pull_request_target\npermissions: write-all\nsteps:\n  - uses: foo/bar@main\n";
+        let gha =
+            "on: pull_request_target\npermissions: write-all\nsteps:\n  - uses: foo/bar@main\n";
         let f3 = analyze_iac(".github/workflows/ci.yml", gha);
         let ids3: HashSet<&str> = f3.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids3.contains("PRISM-GHA-WRITEALL"));

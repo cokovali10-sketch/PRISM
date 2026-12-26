@@ -15,7 +15,9 @@ use prism_engine::os_diag::run_os_probe;
 use prism_engine::scanner::scan_files_parallel;
 use prism_engine::storage::analyze_storage;
 use prism_engine::system::collect_system_info;
-use prism_engine::{save_baseline, scan_target, scan_target_with_options, PrismConfig, ScanOptions};
+use prism_engine::{
+    save_baseline, scan_target, scan_target_with_options, PrismConfig, ScanOptions,
+};
 use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use prism_ui::serve_ui;
@@ -189,7 +191,10 @@ fn cmd_baseline(args: &[String]) -> ExitCode {
     match scan_target(Path::new(target), preset, None) {
         Ok(r) => match save_baseline(Path::new(out), &r) {
             Ok(()) => {
-                println!("Saved {} finding fingerprint(s) to {}", r.summary.total_findings, out);
+                println!(
+                    "Saved {} finding fingerprint(s) to {}",
+                    r.summary.total_findings, out
+                );
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -315,9 +320,20 @@ fn cmd_sca(args: &[String]) -> ExitCode {
         match load_advisories_file(Path::new(adv_path)) {
             Ok(advs) => {
                 let hits = match_advisories(&rep, &advs);
-                println!("Offline Advisory Matches: {} (from {})", hits.len(), adv_path);
+                println!(
+                    "Offline Advisory Matches: {} (from {})",
+                    hits.len(),
+                    adv_path
+                );
                 for h in &hits {
-                    println!("  [{}] {} — {}@{} ({})", h.severity.to_uppercase(), h.advisory_id, h.package, h.version, h.summary);
+                    println!(
+                        "  [{}] {} — {}@{} ({})",
+                        h.severity.to_uppercase(),
+                        h.advisory_id,
+                        h.package,
+                        h.version,
+                        h.summary
+                    );
                 }
                 if !hits.is_empty() {
                     return ExitCode::from(1);
@@ -340,7 +356,10 @@ fn cmd_sca(args: &[String]) -> ExitCode {
                 rep.dependencies.len()
             );
             for d in rep.dependencies.iter().take(40) {
-                println!("  [{}] {}@{} ({})", d.ecosystem, d.name, d.version, d.source_file);
+                println!(
+                    "  [{}] {}@{} ({})",
+                    d.ecosystem, d.name, d.version, d.source_file
+                );
             }
             if rep.dependencies.len() > 40 {
                 println!("  ... and {} more", rep.dependencies.len() - 40);
@@ -498,7 +517,13 @@ fn cmd_storage(args: &[String]) -> ExitCode {
             rep.duplicate_wasted_bytes
         );
         for item in rep.items.iter().take(10) {
-            println!("  [{}] {:>10} B  {} ({})", item.risk.as_str().to_uppercase(), item.bytes, item.path, item.kind);
+            println!(
+                "  [{}] {:>10} B  {} ({})",
+                item.risk.as_str().to_uppercase(),
+                item.bytes,
+                item.path,
+                item.kind
+            );
         }
     }
     ExitCode::SUCCESS
@@ -548,7 +573,11 @@ fn cmd_correlate(args: &[String]) -> ExitCode {
 fn cmd_accuracy(args: &[String]) -> ExitCode {
     let (cm, mismatches) = evaluate_builtin_corpus();
     if args.iter().any(|a| a == "--json") {
-        println!("{{\"metrics\":{},\"mismatches\":{}}}", cm.to_json(), mismatches.len());
+        println!(
+            "{{\"metrics\":{},\"mismatches\":{}}}",
+            cm.to_json(),
+            mismatches.len()
+        );
     } else {
         println!(
             "PRISM Analyzer Accuracy (labeled inline corpus, {} cases):\n\
@@ -627,7 +656,12 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
             sys.git_available
         );
         for e in engines {
-            println!("  - External AV [{}]: {} ({})", if e.available { "FOUND" } else { "MISS" }, e.name, e.version_hint);
+            println!(
+                "  - External AV [{}]: {} ({})",
+                if e.available { "FOUND" } else { "MISS" },
+                e.name,
+                e.version_hint
+            );
         }
     }
     ExitCode::SUCCESS
@@ -636,7 +670,8 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
 fn cmd_bench(args: &[String]) -> ExitCode {
     if let Some(n_str) = flag_value(args, "--scale") {
         let count: usize = n_str.parse().unwrap_or(1000).clamp(10, 50_000);
-        let dir = std::env::temp_dir().join(format!("prism_scale_bench_{}", prism_core::now_unix_ms()));
+        let dir =
+            std::env::temp_dir().join(format!("prism_scale_bench_{}", prism_core::now_unix_ms()));
         if fs::create_dir_all(&dir).is_err() {
             eprintln!("Failed to create temp benchmark directory");
             return ExitCode::from(1);
@@ -647,11 +682,17 @@ fn cmd_bench(args: &[String]) -> ExitCode {
             let _ = fs::write(&p, "def f(x):\n    return x + 1\n");
             files.push(p);
         }
-        let cats: HashSet<Category> = [Category::Secrets, Category::Sast, Category::Config].into_iter().collect();
+        let cats: HashSet<Category> = [Category::Secrets, Category::Sast, Category::Config]
+            .into_iter()
+            .collect();
         let t = std::time::Instant::now();
         let (_rep, st) = scan_files_parallel(&dir, &files, &cats, "security", 1024 * 1024, 8);
         let ms = t.elapsed().as_secs_f64() * 1000.0;
-        let fps = if ms > 0.0 { st.files_scanned as f64 / (ms / 1000.0) } else { 0.0 };
+        let fps = if ms > 0.0 {
+            st.files_scanned as f64 / (ms / 1000.0)
+        } else {
+            0.0
+        };
         println!(
             "PRISM Scale Benchmark (parallel, {} workers):\n\
              - files_scanned : {}\n\
@@ -682,7 +723,10 @@ fn cmd_bench(args: &[String]) -> ExitCode {
     let sca = scan_lockfiles(path);
     let sca_ms = t2.elapsed().as_secs_f64() * 1000.0;
 
-    let files = scan_res.as_ref().map(|r| r.summary.files_scanned).unwrap_or(0);
+    let files = scan_res
+        .as_ref()
+        .map(|r| r.summary.files_scanned)
+        .unwrap_or(0);
     let fps = if scan_ms > 0.0 {
         files as f64 / (scan_ms / 1000.0)
     } else {
@@ -693,7 +737,16 @@ fn cmd_bench(args: &[String]) -> ExitCode {
          - scan (full)   : {:.2} ms ({} files, {:.0} files/s)\n\
          - graph (SCC+PR): {:.2} ms ({} nodes, {} edges)\n\
          - sca (lockfile): {:.2} ms ({} lockfiles, {} deps)",
-        target, scan_ms, files, fps, graph_ms, g.files.len(), g.edge_count, sca_ms, sca.lockfiles_scanned, sca.dependencies.len()
+        target,
+        scan_ms,
+        files,
+        fps,
+        graph_ms,
+        g.files.len(),
+        g.edge_count,
+        sca_ms,
+        sca.lockfiles_scanned,
+        sca.dependencies.len()
     );
     ExitCode::SUCCESS
 }
@@ -702,7 +755,11 @@ fn cmd_system(args: &[String]) -> ExitCode {
     let info = collect_system_info();
     let probe = run_os_probe();
     if args.iter().any(|a| a == "--json") {
-        println!("{{\"system\":{},\"os_probe\":{}}}", info.to_json(), probe.to_json());
+        println!(
+            "{{\"system\":{},\"os_probe\":{}}}",
+            info.to_json(),
+            probe.to_json()
+        );
     } else {
         println!(
             "PRISM System Diagnostics (read-only):\n\
@@ -732,7 +789,13 @@ fn cmd_analyzers(args: &[String]) -> ExitCode {
         let list = builtin_analyzers();
         println!("PRISM Registered Analyzers ({}):", list.len());
         for a in list {
-            println!("  {:<18} [{}] v{} — {}", a.id, a.category.as_str(), a.version, a.name);
+            println!(
+                "  {:<18} [{}] v{} — {}",
+                a.id,
+                a.category.as_str(),
+                a.version,
+                a.name
+            );
         }
     }
     ExitCode::SUCCESS
@@ -1070,7 +1133,13 @@ fn cmd_git_scan(args: &[String]) -> ExitCode {
         findings.len()
     );
     for f in &findings {
-        println!("  [{}] {} — {} | {}", f.severity.as_str().to_uppercase(), f.rule_id, f.title, f.evidence);
+        println!(
+            "  [{}] {} — {} | {}",
+            f.severity.as_str().to_uppercase(),
+            f.rule_id,
+            f.title,
+            f.evidence
+        );
     }
     if findings.is_empty() {
         ExitCode::SUCCESS
@@ -1119,7 +1188,10 @@ fn cmd_desktop(args: &[String]) -> ExitCode {
         }
     }
     if !launched {
-        eprintln!("Open {} in your browser (no Edge/Chrome app-mode binary found).", url);
+        eprintln!(
+            "Open {} in your browser (no Edge/Chrome app-mode binary found).",
+            url
+        );
     }
 
     match serve_ui(Path::new(&target), port) {
@@ -1166,7 +1238,13 @@ mod tests {
 
     #[test]
     fn parses_cli_flags_and_json_helpers() {
-        let args = vec![".".into(), "--preset".into(), "security".into(), "--format".into(), "json".into()];
+        let args = vec![
+            ".".into(),
+            "--preset".into(),
+            "security".into(),
+            "--format".into(),
+            "json".into(),
+        ];
         assert_eq!(flag_value(&args, "--preset"), Some("security"));
         assert_eq!(flag_value(&args, "--missing"), None);
         assert_eq!(extract_num("{\"id\":42,\"score\":95}", "score"), Some(95));
@@ -1181,14 +1259,19 @@ mod tests {
 
     #[test]
     fn mcp_handles_initialize_tools_resources_prompts_and_errors() {
-        let init = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}").unwrap();
+        let init =
+            mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}").unwrap();
         assert!(init.contains("\"protocolVersion\":\"2024-11-05\""));
         assert!(init.contains("\"resources\""));
         assert!(init.contains("\"prompts\""));
 
-        assert!(mcp_handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").is_none());
+        assert!(
+            mcp_handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+                .is_none()
+        );
 
-        let tools = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}").unwrap();
+        let tools =
+            mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}").unwrap();
         assert!(tools.contains("prism_sca"));
         assert!(tools.contains("prism_logs"));
         assert!(tools.contains("prism_system"));
@@ -1205,10 +1288,13 @@ mod tests {
         let missing = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"prism_entropy\",\"arguments\":{}}}").unwrap();
         assert!(missing.contains("-32602"));
 
-        let unk = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"unknown/method\"}").unwrap();
+        let unk = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"unknown/method\"}")
+            .unwrap();
         assert!(unk.contains("-32601"));
 
-        let str_id = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"method\":\"initialize\"}").unwrap();
+        let str_id =
+            mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"method\":\"initialize\"}")
+                .unwrap();
         assert!(str_id.contains("\"id\":\"abc-1\""));
 
         let bad_json = mcp_handle_line("{not valid json").unwrap();

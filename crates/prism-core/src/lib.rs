@@ -182,7 +182,13 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
-    pub fn build(target: String, preset: String, files_scanned: usize, duration_ms: u128, findings: Vec<Finding>) -> Self {
+    pub fn build(
+        target: String,
+        preset: String,
+        files_scanned: usize,
+        duration_ms: u128,
+        findings: Vec<Finding>,
+    ) -> Self {
         let mut s = ScanSummary {
             files_scanned,
             total_findings: findings.len(),
@@ -359,7 +365,11 @@ impl ScanReport {
                 f.file,
                 f.line,
                 f.title.replace('|', "\\|"),
-                f.evidence.replace('|', "\\|").chars().take(60).collect::<String>(),
+                f.evidence
+                    .replace('|', "\\|")
+                    .chars()
+                    .take(60)
+                    .collect::<String>(),
             ));
         }
         out
@@ -368,7 +378,13 @@ impl ScanReport {
 
 /// Deterministic short fingerprint for baseline matching (FNV-1a 64-bit).
 pub fn fingerprint(rule_id: &str, file: &str, line: usize, evidence: &str) -> String {
-    let input = format!("{}|{}|{}|{}", rule_id, file.replace('\\', "/"), line, evidence);
+    let input = format!(
+        "{}|{}|{}|{}",
+        rule_id,
+        file.replace('\\', "/"),
+        line,
+        evidence
+    );
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in input.bytes() {
         hash ^= u64::from(b);

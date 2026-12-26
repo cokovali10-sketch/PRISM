@@ -87,7 +87,12 @@ mod tests {
 
     #[test]
     fn computes_precision_recall_f1_fpr_fnr() {
-        let cm = ConfusionMatrix { tp: 8, fp: 2, tn: 18, fn_: 2 };
+        let cm = ConfusionMatrix {
+            tp: 8,
+            fp: 2,
+            tn: 18,
+            fn_: 2,
+        };
         assert!((cm.precision() - 0.8).abs() < 1e-9);
         assert!((cm.recall() - 0.8).abs() < 1e-9);
         assert!((cm.f1_score() - 0.8).abs() < 1e-9);

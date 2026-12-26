@@ -115,16 +115,15 @@ pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
 
 /// Serialize all built-in analyzer metadata to a JSON array.
 pub fn analyzers_to_json() -> String {
-    let items: Vec<String> = builtin_analyzers().iter().map(AnalyzerMeta::to_json).collect();
+    let items: Vec<String> = builtin_analyzers()
+        .iter()
+        .map(AnalyzerMeta::to_json)
+        .collect();
     format!("[{}]", items.join(","))
 }
 
 /// Scan a single file's text across all enabled `categories`.
-pub fn analyze_file(
-    rel_path: &str,
-    content: &str,
-    categories: &HashSet<Category>,
-) -> Vec<Finding> {
+pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category>) -> Vec<Finding> {
     let mut findings = Vec::new();
     let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let file_name = lower_path.rsplit('/').next().unwrap_or(&lower_path);
@@ -235,7 +234,12 @@ fn push_finding(
 fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>) {
     let rules: &[(&str, &str, &str, usize)] = &[
         ("ghp_", "PRISM-SEC-GH", "GitHub personal access token", 20),
-        ("github_pat_", "PRISM-SEC-GH-PAT", "GitHub fine-grained token", 30),
+        (
+            "github_pat_",
+            "PRISM-SEC-GH-PAT",
+            "GitHub fine-grained token",
+            30,
+        ),
         ("sk-ant-", "PRISM-SEC-ANTHROPIC", "Anthropic API key", 20),
         ("sk_live_", "PRISM-SEC-STRIPE", "Stripe live secret key", 20),
         ("sk-", "PRISM-SEC-OPENAI", "OpenAI-style secret key", 24),
@@ -290,7 +294,9 @@ fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>)
     if let Some(rel) = line.find("://") {
         let rest = &line[rel + 3..];
         let boundary = rest
-            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ',' | ')'))
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ',' | ')')
+            })
             .unwrap_or(rest.len());
         let auth = &rest[..boundary];
         if let Some(at) = auth.rfind('@') {
@@ -474,7 +480,13 @@ fn check_sast(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut 
     }
 }
 
-fn check_dockerfile(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut Vec<Finding>) {
+fn check_dockerfile(
+    file: &str,
+    line_no: usize,
+    lower: &str,
+    trimmed: &str,
+    out: &mut Vec<Finding>,
+) {
     if lower.starts_with("from ") && lower.contains(":latest") {
         push_finding(
             out,
@@ -510,7 +522,10 @@ fn check_privacy(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>)
         if let Some(at) = line.find('@') {
             let left = &line[..at];
             let right = &line[at + 1..];
-            let has_user = left.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
+            let has_user = left
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
             let has_domain = right.contains('.');
             if has_user && has_domain {
                 push_finding(

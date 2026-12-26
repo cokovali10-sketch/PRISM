@@ -9,7 +9,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "__pycache__", ".venv", "dist", "build"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "dist",
+    "build",
+];
 
 /// Complete architectural graph report for a project.
 #[derive(Debug, Clone)]
@@ -27,7 +35,10 @@ impl GraphReport {
             .cycles
             .iter()
             .map(|c| {
-                let items: Vec<String> = c.iter().map(|s| format!("\"{}\"", json_escape(s))).collect();
+                let items: Vec<String> = c
+                    .iter()
+                    .map(|s| format!("\"{}\"", json_escape(s)))
+                    .collect();
                 format!("[{}]", items.join(","))
             })
             .collect();
@@ -86,11 +97,7 @@ pub fn analyze_dependency_graph(root: &Path) -> GraphReport {
         .collect();
 
     let pr = graph.pagerank(0.85, 30);
-    let mut top_nodes: Vec<(String, f64)> = files
-        .iter()
-        .cloned()
-        .zip(pr)
-        .collect();
+    let mut top_nodes: Vec<(String, f64)> = files.iter().cloned().zip(pr).collect();
     top_nodes.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     top_nodes.truncate(20);
 
@@ -139,7 +146,9 @@ fn extract_import_tokens(content: &str, ext: &str) -> Vec<String> {
             "js" | "ts" | "jsx" | "tsx" => {
                 if t.starts_with("import ") && t.contains("from ") {
                     if let Some(path_part) = t.split("from ").nth(1) {
-                        let clean = path_part.trim().trim_matches(|c| c == '\'' || c == '"' || c == ';');
+                        let clean = path_part
+                            .trim()
+                            .trim_matches(|c| c == '\'' || c == '"' || c == ';');
                         if let Some(last) = clean.rsplit('/').next() {
                             let stem = last.split('.').next().unwrap_or(last);
                             tokens.push(stem.to_ascii_lowercase());
@@ -160,7 +169,9 @@ fn extract_import_tokens(content: &str, ext: &str) -> Vec<String> {
 }
 
 fn collect_code_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {

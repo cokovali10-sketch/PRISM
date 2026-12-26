@@ -105,7 +105,10 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
 }
 
 /// Match rules against a byte buffer (case-insensitive ASCII).
-pub fn scan_yara_rules(bytes: &[u8], rules: &[YaraRule]) -> Vec<(&'static str, &'static str, &'static str)> {
+pub fn scan_yara_rules(
+    bytes: &[u8],
+    rules: &[YaraRule],
+) -> Vec<(&'static str, &'static str, &'static str)> {
     let lower = String::from_utf8_lossy(bytes).to_ascii_lowercase();
     let mut hits = Vec::new();
     for r in rules {
@@ -192,7 +195,10 @@ pub fn parse_binary_header(bytes: &[u8]) -> BinaryHeader {
                 format: BinaryFormat::Pe,
                 bitness,
                 section_count: Some(sections),
-                detail: format!("PE{} machine=0x{:04x} sections={}", bitness, machine, sections),
+                detail: format!(
+                    "PE{} machine=0x{:04x} sections={}",
+                    bitness, machine, sections
+                ),
             };
         }
     }
@@ -244,7 +250,8 @@ pub fn parse_binary_header(bytes: &[u8]) -> BinaryHeader {
 
 /// Inspect a file on disk using a bounded read (never executes the file).
 pub fn scan_file_static(path: &Path) -> Result<AvReport, String> {
-    let mut f = File::open(path).map_err(|e| format!("failed to open {}: {}", path.display(), e))?;
+    let mut f =
+        File::open(path).map_err(|e| format!("failed to open {}: {}", path.display(), e))?;
     let file_size = f
         .metadata()
         .map_err(|e| format!("failed to stat {}: {}", path.display(), e))?
@@ -255,7 +262,11 @@ pub fn scan_file_static(path: &Path) -> Result<AvReport, String> {
         .read_to_end(&mut sample)
         .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
 
-    Ok(analyze_bytes(&path.display().to_string(), file_size, &sample))
+    Ok(analyze_bytes(
+        &path.display().to_string(),
+        file_size,
+        &sample,
+    ))
 }
 
 /// Perform static AV analysis on an in-memory byte slice.

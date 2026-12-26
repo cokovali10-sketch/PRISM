@@ -65,7 +65,8 @@ impl LogAnalysisReport {
 
 /// Read and analyze a log file on disk.
 pub fn analyze_log_file(path: &Path) -> Result<LogAnalysisReport, String> {
-    let bytes = fs::read(path).map_err(|e| format!("failed to read log {}: {}", path.display(), e))?;
+    let bytes =
+        fs::read(path).map_err(|e| format!("failed to read log {}: {}", path.display(), e))?;
     let content = String::from_utf8_lossy(&bytes);
     Ok(analyze_log_text(&path.display().to_string(), &content))
 }

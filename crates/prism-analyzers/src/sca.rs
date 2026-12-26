@@ -14,7 +14,15 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "__pycache__", ".venv", "dist", "build"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "dist",
+    "build",
+];
 
 /// A single resolved dependency extracted from a lockfile.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,7 +107,9 @@ fn walk_lockfiles(root: &Path, dir: &Path, count: &mut usize, deps: &mut BTreeSe
         process_file(dir, root, count, deps);
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let p = entry.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -120,10 +130,15 @@ fn process_file(path: &Path, root: &Path, count: &mut usize, deps: &mut BTreeSet
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(name.as_str(), "cargo.lock" | "package-lock.json" | "requirements.txt" | "go.sum") {
+    if !matches!(
+        name.as_str(),
+        "cargo.lock" | "package-lock.json" | "requirements.txt" | "go.sum"
+    ) {
         return;
     }
-    let Ok(content) = fs::read_to_string(path) else { return };
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
@@ -356,7 +371,10 @@ mod tests {
     #[test]
     fn parses_cargo_requirements_go_and_npm_lockfiles() {
         let cargo = "[[package]]\nname = \"prism-core\"\nversion = \"0.1.0\"\n";
-        assert_eq!(parse_cargo_lock(cargo, "Cargo.lock")[0].purl(), "pkg:cargo/prism-core@0.1.0");
+        assert_eq!(
+            parse_cargo_lock(cargo, "Cargo.lock")[0].purl(),
+            "pkg:cargo/prism-core@0.1.0"
+        );
 
         let reqs = "requests==2.32.0\n# comment\nflask>=3.0.0\n";
         let py = parse_requirements_txt(reqs, "requirements.txt");
@@ -367,9 +385,13 @@ mod tests {
         assert_eq!(parse_go_sum(go, "go.sum")[0].name, "golang.org/x/sys");
 
         let npm = "{\"packages\":{\"node_modules/lodash\":{\"version\":\"4.17.21\"}}}";
-        let npm_formatted = "{\n  \"node_modules/lodash\": {\n    \"version\": \"4.17.21\",\n  }\n}";
+        let npm_formatted =
+            "{\n  \"node_modules/lodash\": {\n    \"version\": \"4.17.21\",\n  }\n}";
         let _ = npm;
-        assert_eq!(parse_package_lock(npm_formatted, "package-lock.json")[0].version, "4.17.21");
+        assert_eq!(
+            parse_package_lock(npm_formatted, "package-lock.json")[0].version,
+            "4.17.21"
+        );
     }
 
     #[test]
