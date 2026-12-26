@@ -42,4 +42,5 @@ version = "0.1.0"
 dependencies = [
  "prism-core",
  "prism-engine",
+ "prism-math",
 ]
