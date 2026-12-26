@@ -12,6 +12,7 @@
 //! 8. `PRISM-C-UNCHECKED-MALLOC`: `malloc`/`calloc`/`kmalloc`/`kzalloc`/`realloc` assignment without a following NULL check.
 //! 9. `PRISM-C-USE-AFTER-FREE`: `ptr->field` dereferenced after `free(ptr)`/`kfree(ptr)` in the same scope without `ptr = NULL`.
 
+pub mod external;
 pub mod tokenizer;
 
 use prism_core::{fingerprint, Category, Confidence, Finding, Severity};
