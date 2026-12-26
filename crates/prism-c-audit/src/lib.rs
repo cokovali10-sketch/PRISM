@@ -134,9 +134,7 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                             args.first()
                         };
                         if let Some(arg) = size_arg {
-                            if arg.iter().any(|t| t.kind == TokenKind::Star)
-                                && !is_safe_single_sizeof(arg)
-                            {
+                            if has_binary_multiply(arg) && !is_safe_single_sizeof(arg) {
                                 push_finding(
                                     &mut out,
                                     "PRISM-C-ALLOC-OVERFLOW",
@@ -375,6 +373,17 @@ fn is_only_string_literal(arg: &[Token]) -> bool {
         && arg
             .iter()
             .all(|t| matches!(t.kind, TokenKind::StringLit(_)))
+}
+
+fn has_binary_multiply(arg: &[Token]) -> bool {
+    // Distinguish binary `a * b` from unary pointer dereference `*capacity`.
+    arg.windows(2).any(|w| {
+        w[1].kind == TokenKind::Star
+            && matches!(
+                w[0].kind,
+                TokenKind::Ident(_) | TokenKind::Number(_) | TokenKind::RParen
+            )
+    })
 }
 
 fn is_safe_single_sizeof(arg: &[Token]) -> bool {

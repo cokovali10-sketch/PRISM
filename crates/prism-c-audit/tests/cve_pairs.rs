@@ -67,3 +67,9 @@ fn double_free_vs_null_after_free() {
     assert!(rule_ids(vuln).contains("PRISM-C-DOUBLE-FREE"));
     assert!(!rule_ids(fixed).contains("PRISM-C-DOUBLE-FREE"));
 }
+
+#[test]
+fn unary_deref_in_realloc_is_not_multiplication() {
+    let safe = "void grow(char **buf, size_t *cap) {\n    char *g = realloc(*buf, *cap);\n    if (g) *buf = g;\n}\n";
+    assert!(!rule_ids(safe).contains("PRISM-C-ALLOC-OVERFLOW"));
+}
