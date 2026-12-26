@@ -11,7 +11,7 @@ use prism_antivirus::engines::detect_external_engines;
 use prism_antivirus::scan_file_static;
 use prism_core::{json_escape, Category};
 use prism_engine::intelligence::{analyze_root_causes, correlate_findings};
-use prism_engine::os_diag::run_os_probe;
+use prism_engine::os_diag::{run_os_probe, run_security_posture_audit};
 use prism_engine::scanner::scan_files_parallel;
 use prism_engine::storage::analyze_storage;
 use prism_engine::system::collect_system_info;
@@ -979,12 +979,27 @@ fn cmd_bench(args: &[String]) -> ExitCode {
 fn cmd_system(args: &[String]) -> ExitCode {
     let info = collect_system_info();
     let probe = run_os_probe();
+    let do_audit = args.iter().any(|a| a == "--audit");
+    let posture = if do_audit {
+        Some(run_security_posture_audit())
+    } else {
+        None
+    };
     if args.iter().any(|a| a == "--json") {
-        println!(
-            "{{\"system\":{},\"os_probe\":{}}}",
-            info.to_json(),
-            probe.to_json()
-        );
+        if let Some(p) = posture {
+            println!(
+                "{{\"system\":{},\"os_probe\":{},\"posture\":{}}}",
+                info.to_json(),
+                probe.to_json(),
+                p.to_json()
+            );
+        } else {
+            println!(
+                "{{\"system\":{},\"os_probe\":{}}}",
+                info.to_json(),
+                probe.to_json()
+            );
+        }
     } else {
         println!(
             "PRISM System Diagnostics (read-only):\n\
@@ -1003,6 +1018,16 @@ fn cmd_system(args: &[String]) -> ExitCode {
             info.sensitive_env_names.len(),
             probe.summary_line
         );
+        if let Some(p) = posture {
+            println!(
+                "  [POSTURE] AV={:?} | Firewall={}/{} | Non-loopback ports={} | HKCU Run={}",
+                p.antivirus_products,
+                p.firewall_enabled_profiles,
+                p.firewall_total_profiles,
+                p.non_loopback_listen_ports,
+                p.hkcu_autorun_entries
+            );
+        }
     }
     ExitCode::SUCCESS
 }

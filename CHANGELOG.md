@@ -1,5 +1,30 @@
 # Changelog
 
+## [7.0.0] - 2026-12-26
+### Added
+- Native read-only Windows security posture audit (`prism system --audit`): `SecurityCenter2` antivirus products, Firewall profiles, non-loopback listening ports, and `HKCU\Run` autorun count.
+- Context-aware `PRISM-SAST-XSS` (distinguishes static literals from dynamic `.innerHTML` interpolation) and `PRISM-SAST-EVAL` (ignores rule-definition literal lists).
+- Skip `.cargo/registry` and `.cargo/git` caches during whole-drive scans.
+- Property-style fuzz & stress test suite (`crates/prism-cli/tests/stress.rs`).
+- Accuracy corpus expanded to **40 cases** (`eval.rs`).
+
+## [6.4.0] - 2026-12-26
+### Added
+- Grouped diagnostic suites (`prism suite <vulns|flaws|malware|cache|errors|all>`).
+- Expired/stale ISO date detector (`prism.expired`, 13 registered analyzers).
+
+## [6.3.0] - 2026-12-26
+### Fixed
+- Secret prefix word-boundary check, `sk-` mixed alphanumeric guard, `AKIAIOSFODNN7EXAMPLE` filter, and `site-packages` skip.
+
+## [6.2.0] - 2026-12-26
+### Fixed
+- Git-aware `.env` severity downgrade and URL documentation placeholder filter.
+
+## [6.1.0] - 2026-12-26
+### Added
+- `NodeMetrics` (`fan_in`, `fan_out`, `avg_fan_out`) in `prism-graph`, `ScanCheckpoint` with FNV-1a integrity, 30-case eval corpus + `--per-rule`, and 17-tool MCP stdio integration test.
+
 ## [6.0.0] - 2026-12-26
 ### Added
 - Complete SSRF IP blocking (`is_blocked_ip`) covering private, loopback, link-local, unspecified, multicast, broadcast, CGNAT, IPv6 ULA, and IPv4-mapped IPv6 addresses.

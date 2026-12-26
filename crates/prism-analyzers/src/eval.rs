@@ -249,6 +249,67 @@ pub fn builtin_corpus() -> Vec<CorpusCase> {
             content: "cur.execute(\"SELECT id FROM users WHERE email = ?\", (email,))\n",
             expected_rule: None,
         },
+        // Expanded v7.0.0 precision & regression cases (40 total)
+        CorpusCase {
+            name: "xss_static_empty_innerhtml",
+            path: "ui.js",
+            content: "el.innerHTML = '';\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "xss_static_icon_innerhtml",
+            path: "ui.js",
+            content: "btn.innerHTML = '<i class=\"fas fa-check\"></i> OK';\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "xss_dynamic_template_innerhtml",
+            path: "ui.js",
+            content: "el.innerHTML = `<div>${userInput}</div>`;\n",
+            expected_rule: Some("PRISM-SAST-XSS"),
+        },
+        CorpusCase {
+            name: "eval_literal_rule_list",
+            path: "safety.py",
+            content: "rules = [\"eval(\", \"exec(\"]\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "aws_doc_example_key",
+            path: "sts.h",
+            content: "const char* example = \"AKIAIOSFODNN7EXAMPLE\";\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "sk_word_boundary_trap",
+            path: "df.py",
+            content: "col = 'dask-column-types-and-more'\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "sk_real_shaped_key",
+            path: "leak.py",
+            content: "API_KEY = 'sk-proj1234567890abcdefghij12'\n", // prism-ignore
+            expected_rule: Some("PRISM-SEC-OPENAI"),
+        },
+        CorpusCase {
+            name: "doc_placeholder_db_url",
+            path: "schema.py",
+            content: "desc = \"e.g. 'postgresql://user:pass@host:5432/dbname'\"\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "expired_cert_date",
+            path: "tls.toml",
+            content: "cert_expires = \"2023-05-01\"\n", // prism-ignore
+            expected_rule: Some("PRISM-EXP-DATE"),
+        },
+        CorpusCase {
+            name: "future_cert_date",
+            path: "tls.toml",
+            content: "cert_expires = \"2032-05-01\"\n",
+            expected_rule: None,
+        },
     ]
 }
 

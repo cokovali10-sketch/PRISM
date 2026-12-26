@@ -376,6 +376,10 @@ fn collect_scannable_files(
             continue;
         }
         let path = entry.path();
+        let path_norm = path.display().to_string().replace('\\', "/");
+        if path_norm.contains(".cargo/registry") || path_norm.contains(".cargo/git") {
+            continue;
+        }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if ignores
             .iter()
