@@ -8,4 +8,5 @@ license.workspace = true
 prism-core = { path = "../prism-core" }
 prism-math = { path = "../prism-math" }
 prism-graph = { path = "../prism-graph" }
+prism-analyzers = { path = "../prism-analyzers" }
 prism-engine = { path = "../prism-engine" }

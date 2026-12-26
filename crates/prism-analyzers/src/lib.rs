@@ -1,7 +1,95 @@
-//! Modular analyzer suite for PRISM (secrets, SAST, config, privacy, quality, AI safety).
+//! Modular analyzer suite for PRISM (secrets, SAST, config, privacy, quality, AI safety, SCA, logs).
 
-use prism_core::{fingerprint, Category, Confidence, Finding, Severity};
+pub mod aho_corasick;
+pub mod logs;
+pub mod sca;
+
+use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
 use std::collections::HashSet;
+
+/// Metadata for all built-in PRISM analyzers.
+pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
+    vec![
+        AnalyzerMeta {
+            id: "prism.secrets",
+            name: "Secrets Detector",
+            description: "Detects API tokens, PEM private keys, and URL-embedded credentials with redacted evidence.",
+            category: Category::Secrets,
+            version: "1.0.0",
+            supported_targets: &["source", "config", "git-history"],
+        },
+        AnalyzerMeta {
+            id: "prism.sast",
+            name: "Heuristic SAST",
+            description: "Flags shell=True, verify=False, eval(), unsafe pickle/yaml, weak hashes, XSS sinks, wildcard CORS.",
+            category: Category::Sast,
+            version: "1.0.0",
+            supported_targets: &["python", "js", "ts", "rust", "go"],
+        },
+        AnalyzerMeta {
+            id: "prism.config",
+            name: "Config & Container Auditor",
+            description: "Flags .env files, :latest tags, USER root, debug=True, and remote scripts piped to shell.",
+            category: Category::Config,
+            version: "1.0.0",
+            supported_targets: &[".env", "Dockerfile", "ci"],
+        },
+        AnalyzerMeta {
+            id: "prism.privacy",
+            name: "Privacy / PII Scanner",
+            description: "Detects unredacted email addresses in application log files.",
+            category: Category::Privacy,
+            version: "1.0.0",
+            supported_targets: &[".log"],
+        },
+        AnalyzerMeta {
+            id: "prism.quality",
+            name: "Code Quality & Debt",
+            description: "Flags oversized source files (>1000 lines, excluding lockfiles) and TODO/FIXME/HACK/XXX markers.",
+            category: Category::Quality,
+            version: "1.0.0",
+            supported_targets: &["source"],
+        },
+        AnalyzerMeta {
+            id: "prism.ai-safety",
+            name: "AI Safety / Prompt Injection",
+            description: "Detects common prompt-injection override phrases in repository content.",
+            category: Category::AiSafety,
+            version: "1.0.0",
+            supported_targets: &["docs", "prompts", "source"],
+        },
+        AnalyzerMeta {
+            id: "prism.sca",
+            name: "SCA Lockfile Inventory",
+            description: "Offline parser for Cargo.lock, package-lock.json, requirements.txt, go.sum with CycloneDX 1.5 export.",
+            category: Category::Config,
+            version: "1.0.0",
+            supported_targets: &["Cargo.lock", "package-lock.json", "requirements.txt", "go.sum"],
+        },
+        AnalyzerMeta {
+            id: "prism.logs",
+            name: "Log Intelligence (Math)",
+            description: "Applies FFT, Z-score, CUSUM, and Shannon entropy to log error time series.",
+            category: Category::Quality,
+            version: "1.0.0",
+            supported_targets: &[".log", ".jsonl", ".txt"],
+        },
+        AnalyzerMeta {
+            id: "prism.graph",
+            name: "Dependency Graph (Tarjan + PageRank)",
+            description: "Extracts polyglot local imports to detect cycles and rank blast radius.",
+            category: Category::Quality,
+            version: "1.0.0",
+            supported_targets: &["python", "rust", "go", "js", "ts"],
+        },
+    ]
+}
+
+/// Serialize all built-in analyzer metadata to a JSON array.
+pub fn analyzers_to_json() -> String {
+    let items: Vec<String> = builtin_analyzers().iter().map(AnalyzerMeta::to_json).collect();
+    format!("[{}]", items.join(","))
+}
 
 /// Scan a single file's text across all enabled `categories`.
 pub fn analyze_file(

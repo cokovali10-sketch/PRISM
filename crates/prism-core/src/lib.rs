@@ -96,6 +96,43 @@ impl Category {
     }
 }
 
+/// Metadata describing a registered PRISM analyzer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalyzerMeta {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub category: Category,
+    pub version: &'static str,
+    pub supported_targets: &'static [&'static str],
+}
+
+impl AnalyzerMeta {
+    pub fn to_json(&self) -> String {
+        let targets: Vec<String> = self
+            .supported_targets
+            .iter()
+            .map(|t| format!("\"{}\"", json_escape(t)))
+            .collect();
+        format!(
+            "{{\"id\":\"{}\",\"name\":\"{}\",\"description\":\"{}\",\"category\":\"{}\",\"version\":\"{}\",\"supported_targets\":[{}]}}",
+            json_escape(self.id),
+            json_escape(self.name),
+            json_escape(self.description),
+            self.category.as_str(),
+            json_escape(self.version),
+            targets.join(","),
+        )
+    }
+}
+
+/// Composable interface implemented by PRISM file analyzers.
+pub trait Analyzer: Send + Sync {
+    fn metadata(&self) -> AnalyzerMeta;
+    fn is_applicable(&self, rel_path: &str) -> bool;
+    fn analyze(&self, rel_path: &str, content: &str) -> Vec<Finding>;
+}
+
 /// Normalized finding produced by any PRISM analyzer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {

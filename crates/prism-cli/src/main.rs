@@ -1,8 +1,11 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
-use prism_analyzers::analyze_file;
+use prism_analyzers::logs::analyze_log_file;
+use prism_analyzers::sca::scan_lockfiles;
+use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
 use prism_core::{json_escape, Category};
-use prism_engine::{save_baseline, scan_target};
+use prism_engine::system::collect_system_info;
+use prism_engine::{save_baseline, scan_target, scan_target_with_options, PrismConfig, ScanOptions};
 use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use prism_ui::serve_ui;
@@ -32,6 +35,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "scan" => cmd_scan(&args[1..]),
+        "self-audit" => cmd_self_audit(&args[1..]),
+        "sca" => cmd_sca(&args[1..]),
+        "logs" => cmd_logs(&args[1..]),
+        "system" => cmd_system(&args[1..]),
+        "analyzers" => cmd_analyzers(&args[1..]),
         "baseline" => cmd_baseline(&args[1..]),
         "math" => cmd_math(&args[1..]),
         "graph" => cmd_graph(&args[1..]),
@@ -51,7 +59,12 @@ fn print_help() {
     println!(
         "PRISM {} — One scanner. Every target. Zero blind spots.\n\n\
 USAGE:\n\
-    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>]\n\
+    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests]\n\
+    prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
+    prism sca [path] [--format text|json|sbom]            Offline lockfile inventory & CycloneDX 1.5 SBOM\n\
+    prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
+    prism system [--json]                                 Read-only host diagnostics (no secret values)\n\
+    prism analyzers [--json]                              List registered PRISM analyzers\n\
     prism baseline [path] [--preset full] [--out .prism-baseline.txt]\n\
     prism math <file>                                     Entropy, diversity & packing analysis\n\
     prism graph [path] [--json]                           Tarjan cycles & PageRank blast radius\n\
@@ -71,11 +84,27 @@ fn cmd_scan(args: &[String]) -> ExitCode {
         .filter(|s| !s.starts_with("--"))
         .map(String::as_str)
         .unwrap_or(".");
-    let preset = flag_value(args, "--preset").unwrap_or("full");
+    let target_path = Path::new(target);
+    let cfg = PrismConfig::load(target_path);
+    let preset = flag_value(args, "--preset").unwrap_or(&cfg.preset);
     let format = flag_value(args, "--format").unwrap_or("text");
     let baseline = flag_value(args, "--baseline").map(Path::new);
+    let exclude_tests = if args.iter().any(|a| a == "--include-tests") {
+        false
+    } else if args.iter().any(|a| a == "--exclude-tests") {
+        true
+    } else {
+        cfg.exclude_tests
+    };
 
-    let report = match scan_target(Path::new(target), preset, baseline) {
+    let opts = ScanOptions {
+        preset,
+        baseline_path: baseline,
+        exclude_tests,
+        max_file_bytes: cfg.max_file_bytes,
+    };
+
+    let report = match scan_target_with_options(target_path, &opts) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{}", e);
@@ -237,6 +266,341 @@ fn extract_num(json: &str, key: &str) -> Option<usize> {
     num.parse().ok()
 }
 
+fn extract_str(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\":", key);
+    let pos = json.find(&needle)?;
+    let rest = json[pos + needle.len()..].trim_start();
+    let after_quote = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = after_quote.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => {
+                if let Some(esc) = chars.next() {
+                    out.push(esc);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    None
+}
+
+fn cmd_self_audit(args: &[String]) -> ExitCode {
+    let format = flag_value(args, "--format").unwrap_or("text");
+    let mut forward = vec![".".to_string(), "--preset".to_string(), "full".to_string()];
+    forward.push("--format".to_string());
+    forward.push(format.to_string());
+    cmd_scan(&forward)
+}
+
+fn cmd_sca(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let format = flag_value(args, "--format").unwrap_or("text");
+    let rep = scan_lockfiles(Path::new(target));
+    match format.to_ascii_lowercase().as_str() {
+        "json" => println!("{}", rep.to_json()),
+        "sbom" | "cyclonedx" => println!("{}", rep.to_cyclonedx_json()),
+        _ => {
+            println!(
+                "PRISM SCA Inventory: {} | lockfiles={} | dependencies={} (offline, no live CVE feed)",
+                target,
+                rep.lockfiles_scanned,
+                rep.dependencies.len()
+            );
+            for d in rep.dependencies.iter().take(40) {
+                println!("  [{}] {}@{} ({})", d.ecosystem, d.name, d.version, d.source_file);
+            }
+            if rep.dependencies.len() > 40 {
+                println!("  ... and {} more", rep.dependencies.len() - 40);
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_logs(args: &[String]) -> ExitCode {
+    let Some(file_arg) = args.first().filter(|s| !s.starts_with("--")) else {
+        eprintln!("Usage: prism logs <file> [--json]");
+        return ExitCode::from(2);
+    };
+    let rep = match analyze_log_file(Path::new(file_arg)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        println!(
+            "PRISM Log Intelligence: {}\n\
+             - lines          : {} (errors={}, warnings={})\n\
+             - bucket_size    : {} line(s) ({} buckets)\n\
+             - entropy_bits   : {:.4} bits/byte\n\
+             - zscore_spikes  : {:?}\n\
+             - cusum_shifts   : {:?}\n\
+             - dominant_fft   : bin={:?} mag={:.4}",
+            rep.file,
+            rep.total_lines,
+            rep.error_lines,
+            rep.warn_lines,
+            rep.bucket_size,
+            rep.error_series.len(),
+            rep.entropy_bits,
+            rep.zscore_spikes,
+            rep.cusum_shifts,
+            rep.dominant_fft_bin,
+            rep.dominant_fft_magnitude
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_system(args: &[String]) -> ExitCode {
+    let info = collect_system_info();
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", info.to_json());
+    } else {
+        println!(
+            "PRISM System Diagnostics (read-only):\n\
+             - os/arch        : {}/{}\n\
+             - cpus           : {}\n\
+             - git_available  : {}\n\
+             - cwd            : {}\n\
+             - env_vars       : {} ({} sensitive name(s); values hidden)",
+            info.os,
+            info.arch,
+            info.cpus,
+            info.git_available,
+            info.cwd,
+            info.env_count,
+            info.sensitive_env_names.len()
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_analyzers(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", analyzers_to_json());
+    } else {
+        let list = builtin_analyzers();
+        println!("PRISM Registered Analyzers ({}):", list.len());
+        for a in list {
+            println!("  {:<18} [{}] v{} — {}", a.id, a.category.as_str(), a.version, a.name);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn mcp_handle_line(line: &str) -> Option<String> {
+    if line.trim().is_empty() {
+        return None;
+    }
+    if line.contains("\"notifications/initialized\"") {
+        return None;
+    }
+    let id = extract_num(line, "id")
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "null".to_string());
+
+    let resp = if line.contains("\"initialize\"") {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{{\"name\":\"prism\",\"version\":\"{}\"}},\"capabilities\":{{\"tools\":{{}},\"resources\":{{}},\"prompts\":{{}}}}}}}}",
+            id, VERSION
+        )
+    } else if line.contains("\"tools/list\"") {
+        "{\"jsonrpc\":\"2.0\",\"id\":".to_string()
+            + &id
+            + ",\"result\":{\"tools\":["
+            + "{\"name\":\"prism_scan\",\"description\":\"Scan a file or directory for secrets, SAST, config, privacy, quality, and AI safety issues.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"preset\":{\"type\":\"string\"},\"exclude_tests\":{\"type\":\"boolean\"}}}},"
+            + "{\"name\":\"prism_entropy\",\"description\":\"Compute Shannon entropy, peak 256B window entropy, and byte diversity for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+            + "{\"name\":\"prism_graph\",\"description\":\"Run polyglot import graph analysis (Tarjan SCC cycles and PageRank blast radius).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+            + "{\"name\":\"prism_sca\",\"description\":\"Parse lockfiles into dependency inventory or CycloneDX 1.5 SBOM JSON.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}}}},"
+            + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+            + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+            + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+            + "{\"name\":\"prism_self_audit\",\"description\":\"Run PRISM full audit on the current working directory.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+            + "{\"name\":\"prism_status\",\"description\":\"Return PRISM version, analyzer count, and runtime status.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+            + "]}}"
+    } else if line.contains("\"resources/list\"") {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"resources\":[{{\"uri\":\"prism://analyzers\",\"name\":\"Registered Analyzers\",\"mimeType\":\"application/json\"}},{{\"uri\":\"prism://status\",\"name\":\"PRISM Status\",\"mimeType\":\"application/json\"}}]}}}}",
+            id
+        )
+    } else if line.contains("\"resources/read\"") {
+        let uri = extract_str(line, "uri").unwrap_or_default();
+        if uri == "prism://analyzers" {
+            mcp_resource_ok(&id, &uri, &analyzers_to_json())
+        } else if uri == "prism://status" {
+            let status = format!(
+                "{{\"version\":\"{}\",\"analyzers\":{},\"mode\":\"local-first\"}}",
+                VERSION,
+                builtin_analyzers().len()
+            );
+            mcp_resource_ok(&id, &uri, &status)
+        } else {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32602,\"message\":\"Unknown resource URI\"}}}}",
+                id
+            )
+        }
+    } else if line.contains("\"prompts/list\"") {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"prompts\":[{{\"name\":\"security_audit\",\"description\":\"Run a full local-first security and SCA audit.\"}},{{\"name\":\"architecture_review\",\"description\":\"Inspect import cycles and PageRank blast radius.\"}}]}}}}",
+            id
+        )
+    } else if line.contains("\"prompts/get\"") {
+        let name = extract_str(line, "name").unwrap_or_else(|| "security_audit".to_string());
+        let text = if name == "architecture_review" {
+            "Call prism_graph on the workspace root and review all circular imports and top PageRank nodes."
+        } else {
+            "Call prism_scan (preset=security), prism_sca (format=sbom), and summarize prioritized remediations without exposing secrets."
+        };
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"messages\":[{{\"role\":\"user\",\"content\":{{\"type\":\"text\",\"text\":\"{}\"}}}}]}}}}",
+            id,
+            json_escape(text)
+        )
+    } else if line.contains("\"tools/call\"") || line.contains("\"prism_") {
+        mcp_dispatch_tool(&id, line)
+    } else {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not supported\"}}}}",
+            id
+        )
+    };
+    Some(resp)
+}
+
+fn mcp_resource_ok(id: &str, uri: &str, json_text: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"contents\":[{{\"uri\":\"{}\",\"mimeType\":\"application/json\",\"text\":\"{}\"}}]}}}}\n",
+        id,
+        json_escape(uri),
+        json_escape(json_text)
+    )
+    .trim_end()
+    .to_string()
+}
+
+fn mcp_text_ok(id: &str, payload: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}]}}}}\n",
+        id,
+        json_escape(payload)
+    )
+    .trim_end()
+    .to_string()
+}
+
+fn mcp_err(id: &str, code: i32, msg: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":{},\"message\":\"{}\"}}}}",
+        id,
+        code,
+        json_escape(msg)
+    )
+}
+
+fn mcp_dispatch_tool(id: &str, line: &str) -> String {
+    let tool = extract_str(line, "name").unwrap_or_else(|| {
+        if line.contains("\"prism_scan\"") {
+            "prism_scan".to_string()
+        } else {
+            String::new()
+        }
+    });
+    match tool.as_str() {
+        "prism_scan" | "prism_self_audit" => {
+            let path = if tool == "prism_self_audit" {
+                ".".to_string()
+            } else {
+                extract_str(line, "path").unwrap_or_else(|| ".".to_string())
+            };
+            let preset = extract_str(line, "preset").unwrap_or_else(|| "full".to_string());
+            let exclude_tests = line.contains("\"exclude_tests\":true") || line.contains("\"exclude_tests\": true");
+            let opts = ScanOptions {
+                preset: &preset,
+                baseline_path: None,
+                exclude_tests,
+                max_file_bytes: 2 * 1024 * 1024,
+            };
+            match scan_target_with_options(Path::new(&path), &opts) {
+                Ok(r) => mcp_text_ok(id, &r.to_json()),
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_entropy" => {
+            let Some(path) = extract_str(line, "path") else {
+                return mcp_err(id, -32602, "Missing required parameter: path");
+            };
+            match fs::read(&path) {
+                Ok(b) => {
+                    let h = shannon_entropy(&b);
+                    let div = byte_diversity_ratio(&b);
+                    let peak = sliding_entropy(&b, 256, 256)
+                        .iter()
+                        .map(|&(_, v)| v)
+                        .fold(0.0f64, f64::max);
+                    let payload = format!(
+                        "{{\"path\":\"{}\",\"size_bytes\":{},\"entropy\":{:.6},\"peak_window_entropy\":{:.6},\"diversity\":{:.6}}}",
+                        json_escape(&path),
+                        b.len(),
+                        h,
+                        peak,
+                        div
+                    );
+                    mcp_text_ok(id, &payload)
+                }
+                Err(e) => mcp_err(id, -32000, &format!("Failed to read {}: {}", path, e)),
+            }
+        }
+        "prism_graph" => {
+            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
+            let rep = analyze_dependency_graph(Path::new(&path));
+            mcp_text_ok(id, &rep.to_json())
+        }
+        "prism_sca" => {
+            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
+            let format = extract_str(line, "format").unwrap_or_else(|| "json".to_string());
+            let rep = scan_lockfiles(Path::new(&path));
+            if format == "sbom" {
+                mcp_text_ok(id, &rep.to_cyclonedx_json())
+            } else {
+                mcp_text_ok(id, &rep.to_json())
+            }
+        }
+        "prism_logs" => {
+            let Some(path) = extract_str(line, "path") else {
+                return mcp_err(id, -32602, "Missing required parameter: path");
+            };
+            match analyze_log_file(Path::new(&path)) {
+                Ok(rep) => mcp_text_ok(id, &rep.to_json()),
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_system" => mcp_text_ok(id, &collect_system_info().to_json()),
+        "prism_list_analyzers" => mcp_text_ok(id, &analyzers_to_json()),
+        "prism_status" => {
+            let payload = format!(
+                "{{\"name\":\"prism\",\"version\":\"{}\",\"analyzers\":{},\"offline\":true}}",
+                VERSION,
+                builtin_analyzers().len()
+            );
+            mcp_text_ok(id, &payload)
+        }
+        _ => mcp_err(id, -32601, "Unknown tool"),
+    }
+}
+
 fn cmd_mcp() -> ExitCode {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
@@ -244,43 +608,10 @@ fn cmd_mcp() -> ExitCode {
 
     for line_res in BufReader::new(stdin.lock()).lines() {
         let Ok(line) = line_res else { break };
-        if line.trim().is_empty() {
-            continue;
+        if let Some(resp) = mcp_handle_line(&line) {
+            let _ = writeln!(out, "{}", resp);
+            let _ = out.flush();
         }
-        let id = extract_num(&line, "id")
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| "null".to_string());
-        let resp = if line.contains("\"initialize\"") {
-            format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{{\"name\":\"prism\",\"version\":\"{}\"}},\"capabilities\":{{\"tools\":{{}}}}}}}}",
-                id, VERSION
-            )
-        } else if line.contains("\"tools/list\"") {
-            format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"prism_scan\",\"description\":\"Scan a directory for secrets, SAST, config, privacy, quality, and AI safety issues.\"}},{{\"name\":\"prism_entropy\",\"description\":\"Compute Shannon entropy and peak window entropy for a file.\"}}]}}}}\n",
-                id
-            )
-        } else if line.contains("\"prism_scan\"") {
-            match scan_target(Path::new("."), "full", None) {
-                Ok(r) => format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}]}}}}\n",
-                    id,
-                    json_escape(&r.to_json())
-                ),
-                Err(e) => format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32000,\"message\":\"{}\"}}}}",
-                    id,
-                    json_escape(&e)
-                ),
-            }
-        } else {
-            format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not supported\"}}}}",
-                id
-            )
-        };
-        let _ = writeln!(out, "{}", resp.trim_end());
-        let _ = out.flush();
     }
     ExitCode::SUCCESS
 }
@@ -438,4 +769,48 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         i += 1;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_cli_flags_and_json_helpers() {
+        let args = vec![".".into(), "--preset".into(), "security".into(), "--format".into(), "json".into()];
+        assert_eq!(flag_value(&args, "--preset"), Some("security"));
+        assert_eq!(flag_value(&args, "--missing"), None);
+        assert_eq!(extract_num("{\"id\":42,\"score\":95}", "score"), Some(95));
+        assert_eq!(extract_str("{\"name\":\"prism_status\",\"path\":\"a/b\"}", "name"), Some("prism_status".into()));
+    }
+
+    #[test]
+    fn mcp_handles_initialize_tools_resources_prompts_and_errors() {
+        let init = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}").unwrap();
+        assert!(init.contains("\"protocolVersion\":\"2024-11-05\""));
+        assert!(init.contains("\"resources\""));
+        assert!(init.contains("\"prompts\""));
+
+        assert!(mcp_handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").is_none());
+
+        let tools = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}").unwrap();
+        assert!(tools.contains("prism_sca"));
+        assert!(tools.contains("prism_logs"));
+        assert!(tools.contains("prism_system"));
+
+        let res = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/read\",\"params\":{\"uri\":\"prism://status\"}}").unwrap();
+        assert!(res.contains("local-first"));
+
+        let prompt = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"prompts/get\",\"params\":{\"name\":\"architecture_review\"}}").unwrap();
+        assert!(prompt.contains("prism_graph"));
+
+        let status = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"prism_status\"}}").unwrap();
+        assert!(status.contains("offline"));
+
+        let missing = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"prism_entropy\",\"arguments\":{}}}").unwrap();
+        assert!(missing.contains("-32602"));
+
+        let unk = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"unknown/method\"}").unwrap();
+        assert!(unk.contains("-32601"));
+    }
 }

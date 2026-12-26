@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 prism-core = { path = "../prism-core" }
+prism-math = { path = "../prism-math" }

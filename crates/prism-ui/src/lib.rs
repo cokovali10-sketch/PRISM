@@ -1,7 +1,11 @@
 //! Zero-dependency local HTTP Glassmorphism dashboard & API for PRISM.
 
+use prism_analyzers::analyzers_to_json;
+use prism_analyzers::logs::analyze_log_file;
+use prism_analyzers::sca::scan_lockfiles;
 use prism_core::json_escape;
 use prism_engine::scan_target;
+use prism_engine::system::collect_system_info;
 use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -157,6 +161,8 @@ const GLASS_HTML: &str = r#"<!doctype html>
     <div class="tabs">
       <button class="tab active" data-tab="findings">Findings</button>
       <button class="tab" data-tab="graph">Graph &amp; PageRank</button>
+      <button class="tab" data-tab="sca">SCA / SBOM</button>
+      <button class="tab" data-tab="logs">Log Signals</button>
       <button class="tab" data-tab="math">Entropy Heatmap</button>
       <button class="tab" data-tab="web">Web / URL</button>
       <button class="tab" data-tab="env">Environment</button>
@@ -220,6 +226,24 @@ const GLASS_HTML: &str = r#"<!doctype html>
     </div>
   </section>
 
+  <!-- SCA / SBOM TAB -->
+  <section id="tab-sca" class="hidden">
+    <div class="glass panel">
+      <h2 style="font-size:16px;margin-bottom:6px">SCA Lockfile Inventory &amp; CycloneDX 1.5 SBOM</h2>
+      <div class="sub" id="sca-meta" style="margin-bottom:14px">Loading dependency inventory...</div>
+      <table><thead><tr><th>Ecosystem</th><th>Package</th><th>Version</th><th>Source</th></tr></thead><tbody id="sca-rows"></tbody></table>
+    </div>
+  </section>
+
+  <!-- LOG SIGNALS TAB -->
+  <section id="tab-logs" class="hidden">
+    <div class="glass controls">
+      <input id="log-path" style="flex:1;min-width:240px" placeholder="Path to .log or .jsonl file">
+      <button class="primary" id="log-btn">Analyze Signals</button>
+    </div>
+    <div class="glass panel" id="log-out"><div class="sub">Runs FFT, Z-score anomaly detection, CUSUM change-point detection, and Shannon entropy on a log file.</div></div>
+  </section>
+
   <!-- ENTROPY HEATMAP TAB -->
   <section id="tab-math" class="hidden">
     <div class="glass panel">
@@ -258,8 +282,9 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const id = btn.dataset.tab;
-    ['findings','graph','math','web','env'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t!==id));
+    ['findings','graph','sca','logs','math','web','env'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t!==id));
     if (id === 'graph') loadGraph();
+    if (id === 'sca') loadSca();
     if (id === 'math') loadEntropy();
     if (id === 'env') loadEnv();
   };
@@ -315,6 +340,22 @@ async function loadEntropy(){
     return `<div class="heat-cell" title="offset ${off}: H=${h.toFixed(3)}" style="background:${col};opacity:${0.35 + (h/8)*0.65}"></div>`;
   }).join('');
 }
+
+async function loadSca(){
+  const d = await fetch('/api/sca').then(r=>r.json());
+  document.getElementById('sca-meta').textContent = `Lockfiles: ${d.lockfiles_scanned} · Dependencies: ${d.dependency_count} · ${d.note}`;
+  document.getElementById('sca-rows').innerHTML = d.dependencies.length
+    ? d.dependencies.slice(0, 100).map(x => `<tr><td class="mono">${esc(x.ecosystem)}</td><td>${esc(x.name)}</td><td class="mono">${esc(x.version)}</td><td class="mono">${esc(x.source_file)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="sub">No supported lockfiles found (Cargo.lock, package-lock.json, requirements.txt, go.sum).</td></tr>';
+}
+
+document.getElementById('log-btn').onclick = async () => {
+  const p = document.getElementById('log-path').value.trim();
+  if (!p) return;
+  const r = await fetch('/api/logs?path='+encodeURIComponent(p)).then(x=>x.json());
+  if (r.error) { document.getElementById('log-out').innerHTML = `<span class="pill sev-high">ERROR</span> <span class="mono">${esc(r.error)}</span>`; return; }
+  document.getElementById('log-out').innerHTML = `<div class="sub">File: <code>${esc(r.file)}</code> · Lines: ${r.total_lines} · Errors: ${r.error_lines} · Warnings: ${r.warn_lines} · Entropy: ${r.entropy_bits.toFixed(3)} bits/byte · Z-score spikes: [${r.zscore_spikes.join(', ')}] · CUSUM shifts: [${r.cusum_shifts.join(', ')}] · Dominant FFT bin: ${r.dominant_fft_bin ?? 'none'}</div>`;
+};
 
 async function loadEnv(){
   const rows = await fetch('/api/env').then(r=>r.json());
@@ -375,6 +416,28 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
             let rep = analyze_dependency_graph(scan_path);
             ("200 OK", "application/json", rep.to_json())
         }
+        "/api/sca" => {
+            let format = qparam(query, "format").unwrap_or_else(|| "json".to_string());
+            let rep = scan_lockfiles(scan_path);
+            if format == "sbom" {
+                ("200 OK", "application/json", rep.to_cyclonedx_json())
+            } else {
+                ("200 OK", "application/json", rep.to_json())
+            }
+        }
+        "/api/logs" => {
+            let log_path = qparam(query, "path").unwrap_or_default();
+            if log_path.is_empty() {
+                ("400 Bad Request", "application/json", "{\"error\":\"missing path parameter\"}".to_string())
+            } else {
+                match analyze_log_file(Path::new(&log_path)) {
+                    Ok(rep) => ("200 OK", "application/json", rep.to_json()),
+                    Err(e) => ("400 Bad Request", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                }
+            }
+        }
+        "/api/analyzers" => ("200 OK", "application/json", analyzers_to_json()),
+        "/api/system" => ("200 OK", "application/json", collect_system_info().to_json()),
         "/api/entropy" => {
             let mut sample = Vec::new();
             collect_sample_bytes(scan_path, &mut sample, 64 * 1024);
@@ -562,5 +625,17 @@ mod tests {
         let (st4, _, body4) = dispatch("/api/env", Path::new("."));
         assert_eq!(st4, "200 OK");
         assert!(body4.starts_with('['));
+
+        let (st5, _, body5) = dispatch("/api/sca", Path::new("."));
+        assert_eq!(st5, "200 OK");
+        assert!(body5.contains("dependency_count"));
+
+        let (st6, _, body6) = dispatch("/api/analyzers", Path::new("."));
+        assert_eq!(st6, "200 OK");
+        assert!(body6.contains("prism.secrets"));
+
+        let (st7, _, body7) = dispatch("/api/system", Path::new("."));
+        assert_eq!(st7, "200 OK");
+        assert!(body7.contains("\"os\""));
     }
 }
