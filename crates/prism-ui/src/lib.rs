@@ -4,7 +4,10 @@ use prism_analyzers::analyzers_to_json;
 use prism_analyzers::logs::analyze_log_file;
 use prism_analyzers::sca::scan_lockfiles;
 use prism_core::json_escape;
+use prism_engine::intelligence::correlate_findings;
+use prism_engine::os_diag::run_os_probe;
 use prism_engine::scan_target;
+use prism_engine::storage::analyze_storage;
 use prism_engine::system::collect_system_info;
 use prism_graph::analyze_dependency_graph;
 use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
@@ -438,6 +441,16 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
         }
         "/api/analyzers" => ("200 OK", "application/json", analyzers_to_json()),
         "/api/system" => ("200 OK", "application/json", collect_system_info().to_json()),
+        "/api/os-probe" => ("200 OK", "application/json", run_os_probe().to_json()),
+        "/api/storage" => ("200 OK", "application/json", analyze_storage(scan_path).to_json()),
+        "/api/correlate" => match scan_target(scan_path, "full", None) {
+            Ok(scan) => {
+                let graph = analyze_dependency_graph(scan_path);
+                let intel = correlate_findings(&scan, &graph.top_nodes);
+                ("200 OK", "application/json", intel.to_json())
+            }
+            Err(e) => ("500 Internal Server Error", "application/json", format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+        },
         "/api/entropy" => {
             let mut sample = Vec::new();
             collect_sample_bytes(scan_path, &mut sample, 64 * 1024);
@@ -637,5 +650,13 @@ mod tests {
         let (st7, _, body7) = dispatch("/api/system", Path::new("."));
         assert_eq!(st7, "200 OK");
         assert!(body7.contains("\"os\""));
+
+        let (st8, _, body8) = dispatch("/api/storage", Path::new("."));
+        assert_eq!(st8, "200 OK");
+        assert!(body8.contains("\"read_only\":true"));
+
+        let (st9, _, body9) = dispatch("/api/os-probe", Path::new("."));
+        assert_eq!(st9, "200 OK");
+        assert!(body9.contains("\"probe_tool\""));
     }
 }

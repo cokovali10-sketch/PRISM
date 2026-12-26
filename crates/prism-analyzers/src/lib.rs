@@ -2,6 +2,7 @@
 
 pub mod aho_corasick;
 pub mod db;
+pub mod db_adapters;
 pub mod iac;
 pub mod logs;
 pub mod sca;
@@ -100,6 +101,14 @@ pub fn builtin_analyzers() -> Vec<AnalyzerMeta> {
             version: "1.0.0",
             supported_targets: &[".db", ".sqlite", ".sqlite3"],
         },
+        AnalyzerMeta {
+            id: "prism.db-uri",
+            name: "Database URI & Config Auditor",
+            description: "Checks SQLite, PostgreSQL, MySQL, MariaDB, MongoDB, and Redis configs for disabled TLS / plaintext URIs.",
+            category: Category::Config,
+            version: "1.0.0",
+            supported_targets: &["sqlite", "postgresql", "mysql", "mariadb", "mongodb", "redis"],
+        },
     ]
 }
 
@@ -161,6 +170,7 @@ pub fn analyze_file(
 
     if categories.contains(&Category::Config) {
         findings.extend(iac::analyze_iac(rel_path, content));
+        findings.extend(db_adapters::audit_db_configs(rel_path, content));
     }
 
     for (idx, line) in content.lines().enumerate() {

@@ -7,6 +7,8 @@ use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
 use prism_antivirus::scan_file_static;
 use prism_core::{json_escape, Category};
 use prism_engine::intelligence::correlate_findings;
+use prism_engine::os_diag::run_os_probe;
+use prism_engine::scanner::scan_files_parallel;
 use prism_engine::storage::analyze_storage;
 use prism_engine::system::collect_system_info;
 use prism_engine::{save_baseline, scan_target, scan_target_with_options, PrismConfig, ScanOptions};
@@ -603,6 +605,35 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
 }
 
 fn cmd_bench(args: &[String]) -> ExitCode {
+    if let Some(n_str) = flag_value(args, "--scale") {
+        let count: usize = n_str.parse().unwrap_or(1000).clamp(10, 50_000);
+        let dir = std::env::temp_dir().join(format!("prism_scale_bench_{}", prism_core::now_unix_ms()));
+        if fs::create_dir_all(&dir).is_err() {
+            eprintln!("Failed to create temp benchmark directory");
+            return ExitCode::from(1);
+        }
+        let mut files = Vec::with_capacity(count);
+        for i in 0..count {
+            let p = dir.join(format!("m_{}.py", i));
+            let _ = fs::write(&p, "def f(x):\n    return x + 1\n");
+            files.push(p);
+        }
+        let cats: HashSet<Category> = [Category::Secrets, Category::Sast, Category::Config].into_iter().collect();
+        let t = std::time::Instant::now();
+        let (_rep, st) = scan_files_parallel(&dir, &files, &cats, "security", 1024 * 1024, 8);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let fps = if ms > 0.0 { st.files_scanned as f64 / (ms / 1000.0) } else { 0.0 };
+        println!(
+            "PRISM Scale Benchmark (parallel, {} workers):\n\
+             - files_scanned : {}\n\
+             - bytes_scanned : {}\n\
+             - elapsed       : {:.2} ms ({:.0} files/s)",
+            st.workers_used, st.files_scanned, st.bytes_scanned, ms, fps
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return ExitCode::SUCCESS;
+    }
+
     let target = args
         .first()
         .filter(|s| !s.starts_with("--"))
@@ -640,8 +671,9 @@ fn cmd_bench(args: &[String]) -> ExitCode {
 
 fn cmd_system(args: &[String]) -> ExitCode {
     let info = collect_system_info();
+    let probe = run_os_probe();
     if args.iter().any(|a| a == "--json") {
-        println!("{}", info.to_json());
+        println!("{{\"system\":{},\"os_probe\":{}}}", info.to_json(), probe.to_json());
     } else {
         println!(
             "PRISM System Diagnostics (read-only):\n\
@@ -649,14 +681,16 @@ fn cmd_system(args: &[String]) -> ExitCode {
              - cpus           : {}\n\
              - git_available  : {}\n\
              - cwd            : {}\n\
-             - env_vars       : {} ({} sensitive name(s); values hidden)",
+             - env_vars       : {} ({} sensitive name(s); values hidden)\n\
+             - os_probe       : {}",
             info.os,
             info.arch,
             info.cpus,
             info.git_available,
             info.cwd,
             info.env_count,
-            info.sensitive_env_names.len()
+            info.sensitive_env_names.len(),
+            probe.summary_line
         );
     }
     ExitCode::SUCCESS

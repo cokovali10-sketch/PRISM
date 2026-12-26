@@ -1,6 +1,7 @@
 //! Core finding model, health scoring, baseline/diff helpers, and JSON/SARIF/Markdown exporters.
 
 pub mod metrics;
+pub mod plugin;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
