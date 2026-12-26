@@ -162,14 +162,18 @@ fn extract_import_tokens(content: &str, ext: &str) -> Vec<String> {
 fn collect_code_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_dir() {
+        if ft.is_dir() {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
             collect_code_files(root, &path, out);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             if !matches!(ext, "py" | "rs" | "go" | "js" | "ts" | "jsx" | "tsx") {
                 continue;

@@ -6,8 +6,7 @@ pub mod scanner;
 pub mod storage;
 pub mod system;
 
-use prism_analyzers::analyze_file;
-use prism_core::{json_escape, Category, Finding, ScanReport};
+use prism_core::{json_escape, Category, ScanReport};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -167,43 +166,53 @@ pub fn scan_target_with_options(target: &Path, opts: &ScanOptions<'_>) -> Result
         .map(load_baseline_fingerprints)
         .unwrap_or_default();
 
-    let mut files_scanned = 0usize;
-    let mut findings: Vec<Finding> = Vec::new();
-
+    let mut files = Vec::new();
     if target.is_file() {
-        scan_single_file(
-            target,
-            target.parent().unwrap_or(target),
-            &categories,
-            opts.max_file_bytes,
-            &mut files_scanned,
-            &mut findings,
-        );
+        files.push(target.to_path_buf());
     } else {
-        walk_dir(
+        collect_scannable_files(
             target,
             target,
-            &categories,
             &ignore_entries,
             opts.exclude_tests,
-            opts.max_file_bytes,
-            &mut files_scanned,
-            &mut findings,
+            &mut files,
         );
     }
 
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
+    let scan_root = if target.is_file() {
+        target.parent().unwrap_or(target)
+    } else {
+        target
+    };
+    let (mut report, _) = scanner::scan_files_parallel(
+        scan_root,
+        &files,
+        &categories,
+        opts.preset,
+        opts.max_file_bytes,
+        workers,
+    );
+
     if !baseline.is_empty() {
+        let mut findings = report.findings;
         findings.retain(|f| !baseline.contains(&f.fingerprint));
+        report = ScanReport::build(
+            target.display().to_string(),
+            opts.preset.to_string(),
+            report.summary.files_scanned,
+            start.elapsed().as_millis(),
+            findings,
+        );
+    } else {
+        report.target = target.display().to_string();
+        report.duration_ms = start.elapsed().as_millis();
     }
 
-    findings.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.file.cmp(&b.file)));
-    Ok(ScanReport::build(
-        target.display().to_string(),
-        opts.preset.to_string(),
-        files_scanned,
-        start.elapsed().as_millis(),
-        findings,
-    ))
+    Ok(report)
 }
 
 /// Append a compact summary entry to `.prism-cache/history.jsonl`.
@@ -217,12 +226,16 @@ pub fn record_history(root: &Path, report: &ScanReport) -> Result<(), String> {
         .open(&path)
         .map_err(|e| format!("failed to open history file: {}", e))?;
     let line = format!(
-        "{{\"timestamp_ms\":{},\"target\":\"{}\",\"preset\":\"{}\",\"score\":{},\"grade\":\"{}\",\"files\":{},\"findings\":{},\"duration_ms\":{}}}\n",
+        "{{\"timestamp_ms\":{},\"target\":\"{}\",\"preset\":\"{}\",\"score\":{},\"grade\":\"{}\",\"security_score\":{},\"security_grade\":\"{}\",\"quality_score\":{},\"quality_grade\":\"{}\",\"files\":{},\"findings\":{},\"duration_ms\":{}}}\n",
         report.timestamp_ms,
         json_escape(&report.target),
         json_escape(&report.preset),
         report.summary.score,
         report.summary.grade,
+        report.summary.security_score,
+        report.summary.security_grade,
+        report.summary.quality_score,
+        report.summary.quality_grade,
         report.summary.files_scanned,
         report.summary.total_findings,
         report.duration_ms,
@@ -294,61 +307,39 @@ fn load_prismignore(root: &Path) -> Vec<String> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk_dir(
+fn collect_scannable_files(
     root: &Path,
     dir: &Path,
-    categories: &HashSet<Category>,
     ignores: &[String],
     exclude_tests: bool,
-    max_file_bytes: u64,
-    files_scanned: &mut usize,
-    findings: &mut Vec<Finding>,
+    out: &mut Vec<std::path::PathBuf>,
 ) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if ignores.iter().any(|ig| name == ig || path.display().to_string().contains(ig)) {
             continue;
         }
-        if path.is_dir() {
+        if ft.is_dir() {
             if DEFAULT_SKIP_DIRS.contains(&name) {
                 continue;
             }
-            walk_dir(root, &path, categories, ignores, exclude_tests, max_file_bytes, files_scanned, findings);
-        } else if path.is_file() {
+            collect_scannable_files(root, &path, ignores, exclude_tests, out);
+        } else if ft.is_file() {
             if exclude_tests {
                 let rel = path.strip_prefix(root).unwrap_or(&path).display().to_string();
                 if is_test_path(&rel) {
                     continue;
                 }
             }
-            scan_single_file(&path, root, categories, max_file_bytes, files_scanned, findings);
+            out.push(path);
         }
     }
-}
-
-fn scan_single_file(
-    path: &Path,
-    root: &Path,
-    categories: &HashSet<Category>,
-    max_file_bytes: u64,
-    files_scanned: &mut usize,
-    findings: &mut Vec<Finding>,
-) {
-    let Ok(meta) = path.metadata() else { return };
-    if meta.len() > max_file_bytes {
-        return;
-    }
-    let Ok(content) = fs::read_to_string(path) else { return };
-    let rel = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
-    *files_scanned += 1;
-    findings.extend(analyze_file(&rel, &content, categories));
 }
 
 #[cfg(test)]

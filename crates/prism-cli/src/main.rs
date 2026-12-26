@@ -1,5 +1,7 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
+mod json;
+
 use prism_analyzers::db::inspect_sqlite_file;
 use prism_analyzers::eval::evaluate_builtin_corpus;
 use prism_analyzers::logs::analyze_log_file;
@@ -290,27 +292,6 @@ fn extract_num(json: &str, key: &str) -> Option<usize> {
         .take_while(|c| c.is_ascii_digit())
         .collect();
     num.parse().ok()
-}
-
-fn extract_str(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\":", key);
-    let pos = json.find(&needle)?;
-    let rest = json[pos + needle.len()..].trim_start();
-    let after_quote = rest.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = after_quote.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => {
-                if let Some(esc) = chars.next() {
-                    out.push(esc);
-                }
-            }
-            _ => out.push(c),
-        }
-    }
-    None
 }
 
 fn cmd_self_audit(args: &[String]) -> ExitCode {
@@ -761,83 +742,91 @@ fn mcp_handle_line(line: &str) -> Option<String> {
     if line.trim().is_empty() {
         return None;
     }
-    if line.contains("\"notifications/initialized\"") {
+    let msg = match json::parse(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(mcp_err("null", -32700, &format!("Parse error: {}", e)));
+        }
+    };
+    let method = msg.get("method").and_then(json::Json::as_str).unwrap_or("");
+    if method == "notifications/initialized" {
         return None;
     }
-    let id = extract_num(line, "id")
-        .map(|n| n.to_string())
+    let id = msg
+        .get("id")
+        .map(json::Json::to_id_json)
         .unwrap_or_else(|| "null".to_string());
+    let params = msg.get("params");
 
-    let resp = if line.contains("\"initialize\"") {
-        format!(
+    let resp = match method {
+        "initialize" => format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{{\"name\":\"prism\",\"version\":\"{}\"}},\"capabilities\":{{\"tools\":{{}},\"resources\":{{}},\"prompts\":{{}}}}}}}}",
             id, VERSION
-        )
-    } else if line.contains("\"tools/list\"") {
-        "{\"jsonrpc\":\"2.0\",\"id\":".to_string()
-            + &id
-            + ",\"result\":{\"tools\":["
-            + "{\"name\":\"prism_scan\",\"description\":\"Scan a file or directory for secrets, SAST, config, privacy, quality, and AI safety issues.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"preset\":{\"type\":\"string\"},\"exclude_tests\":{\"type\":\"boolean\"}}}},"
-            + "{\"name\":\"prism_entropy\",\"description\":\"Compute Shannon entropy, peak 256B window entropy, and byte diversity for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
-            + "{\"name\":\"prism_graph\",\"description\":\"Run polyglot import graph analysis (Tarjan SCC cycles and PageRank blast radius).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
-            + "{\"name\":\"prism_sca\",\"description\":\"Parse lockfiles into dependency inventory or CycloneDX 1.5 SBOM JSON.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}}}},"
-            + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
-            + "{\"name\":\"prism_db\",\"description\":\"Read-only SQLite 3 header and consistency diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
-            + "{\"name\":\"prism_antivirus_scan\",\"description\":\"Static read-only PE/ELF/Mach-O, YARA literal, and entropy analysis for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
-            + "{\"name\":\"prism_storage_scan\",\"description\":\"Read-only cache, temp, large file, and duplicate content analysis.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
-            + "{\"name\":\"prism_recommend\",\"description\":\"Cross-analyzer deduplication and PageRank-weighted risk prioritization.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
-            + "{\"name\":\"prism_health_check\",\"description\":\"Run PRISM doctor self-diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-            + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-            + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-            + "{\"name\":\"prism_self_audit\",\"description\":\"Run PRISM full audit on the current working directory.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-            + "{\"name\":\"prism_status\",\"description\":\"Return PRISM version, analyzer count, and runtime status.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
-            + "]}}"
-    } else if line.contains("\"resources/list\"") {
-        format!(
+        ),
+        "tools/list" => {
+            "{\"jsonrpc\":\"2.0\",\"id\":".to_string()
+                + &id
+                + ",\"result\":{\"tools\":["
+                + "{\"name\":\"prism_scan\",\"description\":\"Scan a file or directory for secrets, SAST, config, privacy, quality, and AI safety issues.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"preset\":{\"type\":\"string\"},\"exclude_tests\":{\"type\":\"boolean\"}}}},"
+                + "{\"name\":\"prism_entropy\",\"description\":\"Compute Shannon entropy, peak 256B window entropy, and byte diversity for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+                + "{\"name\":\"prism_graph\",\"description\":\"Run polyglot import graph analysis (Tarjan SCC cycles and PageRank blast radius).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_sca\",\"description\":\"Parse lockfiles into dependency inventory or CycloneDX 1.5 SBOM JSON.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+                + "{\"name\":\"prism_db\",\"description\":\"Read-only SQLite 3 header and consistency diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+                + "{\"name\":\"prism_antivirus_scan\",\"description\":\"Static read-only PE/ELF/Mach-O, YARA literal, and entropy analysis for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+                + "{\"name\":\"prism_storage_scan\",\"description\":\"Read-only cache, temp, large file, and duplicate content analysis.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_recommend\",\"description\":\"Cross-analyzer deduplication and PageRank-weighted risk prioritization.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+                + "{\"name\":\"prism_health_check\",\"description\":\"Run PRISM doctor self-diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                + "{\"name\":\"prism_self_audit\",\"description\":\"Run PRISM full audit on the current working directory.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                + "{\"name\":\"prism_status\",\"description\":\"Return PRISM version, analyzer count, and runtime status.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+                + "]}}"
+        }
+        "resources/list" => format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"resources\":[{{\"uri\":\"prism://analyzers\",\"name\":\"Registered Analyzers\",\"mimeType\":\"application/json\"}},{{\"uri\":\"prism://status\",\"name\":\"PRISM Status\",\"mimeType\":\"application/json\"}}]}}}}",
             id
-        )
-    } else if line.contains("\"resources/read\"") {
-        let uri = extract_str(line, "uri").unwrap_or_default();
-        if uri == "prism://analyzers" {
-            mcp_resource_ok(&id, &uri, &analyzers_to_json())
-        } else if uri == "prism://status" {
-            let status = format!(
-                "{{\"version\":\"{}\",\"analyzers\":{},\"mode\":\"local-first\"}}",
-                VERSION,
-                builtin_analyzers().len()
-            );
-            mcp_resource_ok(&id, &uri, &status)
-        } else {
-            format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32602,\"message\":\"Unknown resource URI\"}}}}",
-                id
-            )
+        ),
+        "resources/read" => {
+            let uri = params
+                .and_then(|p| p.get("uri"))
+                .and_then(json::Json::as_str)
+                .unwrap_or("");
+            if uri == "prism://analyzers" {
+                mcp_resource_ok(&id, uri, &analyzers_to_json())
+            } else if uri == "prism://status" {
+                let status = format!(
+                    "{{\"version\":\"{}\",\"analyzers\":{},\"mode\":\"local-first\"}}",
+                    VERSION,
+                    builtin_analyzers().len()
+                );
+                mcp_resource_ok(&id, uri, &status)
+            } else {
+                mcp_err(&id, -32602, "Unknown resource URI")
+            }
         }
-    } else if line.contains("\"prompts/list\"") {
-        format!(
+        "prompts/list" => format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"prompts\":[{{\"name\":\"security_audit\",\"description\":\"Run a full local-first security and SCA audit.\"}},{{\"name\":\"architecture_review\",\"description\":\"Inspect import cycles and PageRank blast radius.\"}}]}}}}",
             id
-        )
-    } else if line.contains("\"prompts/get\"") {
-        let name = extract_str(line, "name").unwrap_or_else(|| "security_audit".to_string());
-        let text = if name == "architecture_review" {
-            "Call prism_graph on the workspace root and review all circular imports and top PageRank nodes."
-        } else {
-            "Call prism_scan (preset=security), prism_sca (format=sbom), and summarize prioritized remediations without exposing secrets."
-        };
-        format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"messages\":[{{\"role\":\"user\",\"content\":{{\"type\":\"text\",\"text\":\"{}\"}}}}]}}}}",
-            id,
-            json_escape(text)
-        )
-    } else if line.contains("\"tools/call\"") || line.contains("\"prism_") {
-        mcp_dispatch_tool(&id, line)
-    } else {
-        format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not supported\"}}}}",
-            id
-        )
+        ),
+        "prompts/get" => {
+            let name = params
+                .and_then(|p| p.get("name"))
+                .and_then(json::Json::as_str)
+                .unwrap_or("security_audit");
+            let text = if name == "architecture_review" {
+                "Call prism_graph on the workspace root and review all circular imports and top PageRank nodes."
+            } else {
+                "Call prism_scan (preset=security), prism_sca (format=sbom), and summarize prioritized remediations without exposing secrets."
+            };
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"messages\":[{{\"role\":\"user\",\"content\":{{\"type\":\"text\",\"text\":\"{}\"}}}}]}}}}",
+                id,
+                json_escape(text)
+            )
+        }
+        "tools/call" => mcp_dispatch_tool(&id, params),
+        _ => mcp_err(&id, -32601, "Method not supported"),
     };
     Some(resp)
 }
@@ -872,39 +861,42 @@ fn mcp_err(id: &str, code: i32, msg: &str) -> String {
     )
 }
 
-fn mcp_dispatch_tool(id: &str, line: &str) -> String {
-    let tool = extract_str(line, "name").unwrap_or_else(|| {
-        if line.contains("\"prism_scan\"") {
-            "prism_scan".to_string()
-        } else {
-            String::new()
-        }
-    });
-    match tool.as_str() {
+fn mcp_dispatch_tool(id: &str, params: Option<&json::Json>) -> String {
+    let tool = params
+        .and_then(|p| p.get("name"))
+        .and_then(json::Json::as_str)
+        .unwrap_or("");
+    let args = params.and_then(|p| p.get("arguments"));
+    let arg_str = |k: &str| args.and_then(|a| a.get(k)).and_then(json::Json::as_str);
+
+    match tool {
         "prism_scan" | "prism_self_audit" => {
             let path = if tool == "prism_self_audit" {
-                ".".to_string()
+                "."
             } else {
-                extract_str(line, "path").unwrap_or_else(|| ".".to_string())
+                arg_str("path").unwrap_or(".")
             };
-            let preset = extract_str(line, "preset").unwrap_or_else(|| "full".to_string());
-            let exclude_tests = line.contains("\"exclude_tests\":true") || line.contains("\"exclude_tests\": true");
+            let preset = arg_str("preset").unwrap_or("full");
+            let exclude_tests = args
+                .and_then(|a| a.get("exclude_tests"))
+                .and_then(json::Json::as_bool)
+                .unwrap_or(false);
             let opts = ScanOptions {
-                preset: &preset,
+                preset,
                 baseline_path: None,
                 exclude_tests,
                 max_file_bytes: 2 * 1024 * 1024,
             };
-            match scan_target_with_options(Path::new(&path), &opts) {
+            match scan_target_with_options(Path::new(path), &opts) {
                 Ok(r) => mcp_text_ok(id, &r.to_json()),
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
         "prism_entropy" => {
-            let Some(path) = extract_str(line, "path") else {
+            let Some(path) = arg_str("path") else {
                 return mcp_err(id, -32602, "Missing required parameter: path");
             };
-            match fs::read(&path) {
+            match fs::read(path) {
                 Ok(b) => {
                     let h = shannon_entropy(&b);
                     let div = byte_diversity_ratio(&b);
@@ -914,7 +906,7 @@ fn mcp_dispatch_tool(id: &str, line: &str) -> String {
                         .fold(0.0f64, f64::max);
                     let payload = format!(
                         "{{\"path\":\"{}\",\"size_bytes\":{},\"entropy\":{:.6},\"peak_window_entropy\":{:.6},\"diversity\":{:.6}}}",
-                        json_escape(&path),
+                        json_escape(path),
                         b.len(),
                         h,
                         peak,
@@ -926,14 +918,14 @@ fn mcp_dispatch_tool(id: &str, line: &str) -> String {
             }
         }
         "prism_graph" => {
-            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
-            let rep = analyze_dependency_graph(Path::new(&path));
+            let path = arg_str("path").unwrap_or(".");
+            let rep = analyze_dependency_graph(Path::new(path));
             mcp_text_ok(id, &rep.to_json())
         }
         "prism_sca" => {
-            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
-            let format = extract_str(line, "format").unwrap_or_else(|| "json".to_string());
-            let rep = scan_lockfiles(Path::new(&path));
+            let path = arg_str("path").unwrap_or(".");
+            let format = arg_str("format").unwrap_or("json");
+            let rep = scan_lockfiles(Path::new(path));
             if format == "sbom" {
                 mcp_text_ok(id, &rep.to_cyclonedx_json())
             } else {
@@ -941,39 +933,39 @@ fn mcp_dispatch_tool(id: &str, line: &str) -> String {
             }
         }
         "prism_logs" => {
-            let Some(path) = extract_str(line, "path") else {
+            let Some(path) = arg_str("path") else {
                 return mcp_err(id, -32602, "Missing required parameter: path");
             };
-            match analyze_log_file(Path::new(&path)) {
+            match analyze_log_file(Path::new(path)) {
                 Ok(rep) => mcp_text_ok(id, &rep.to_json()),
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
         "prism_db" => {
-            let Some(path) = extract_str(line, "path") else {
+            let Some(path) = arg_str("path") else {
                 return mcp_err(id, -32602, "Missing required parameter: path");
             };
-            match inspect_sqlite_file(Path::new(&path)) {
+            match inspect_sqlite_file(Path::new(path)) {
                 Ok(rep) => mcp_text_ok(id, &rep.to_json()),
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
         "prism_antivirus_scan" => {
-            let Some(path) = extract_str(line, "path") else {
+            let Some(path) = arg_str("path") else {
                 return mcp_err(id, -32602, "Missing required parameter: path");
             };
-            match scan_file_static(Path::new(&path)) {
+            match scan_file_static(Path::new(path)) {
                 Ok(rep) => mcp_text_ok(id, &rep.to_json()),
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
         "prism_storage_scan" => {
-            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
-            mcp_text_ok(id, &analyze_storage(Path::new(&path)).to_json())
+            let path = arg_str("path").unwrap_or(".");
+            mcp_text_ok(id, &analyze_storage(Path::new(path)).to_json())
         }
         "prism_recommend" => {
-            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
-            let p = Path::new(&path);
+            let path = arg_str("path").unwrap_or(".");
+            let p = Path::new(path);
             match scan_target(p, "full", None) {
                 Ok(scan) => {
                     let graph = analyze_dependency_graph(p);
@@ -1178,7 +1170,13 @@ mod tests {
         assert_eq!(flag_value(&args, "--preset"), Some("security"));
         assert_eq!(flag_value(&args, "--missing"), None);
         assert_eq!(extract_num("{\"id\":42,\"score\":95}", "score"), Some(95));
-        assert_eq!(extract_str("{\"name\":\"prism_status\",\"path\":\"a/b\"}", "name"), Some("prism_status".into()));
+        assert_eq!(
+            json::parse("{\"name\":\"prism_status\",\"path\":\"a/b\"}")
+                .unwrap()
+                .get("name")
+                .and_then(json::Json::as_str),
+            Some("prism_status")
+        );
     }
 
     #[test]
@@ -1209,5 +1207,11 @@ mod tests {
 
         let unk = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"unknown/method\"}").unwrap();
         assert!(unk.contains("-32601"));
+
+        let str_id = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"method\":\"initialize\"}").unwrap();
+        assert!(str_id.contains("\"id\":\"abc-1\""));
+
+        let bad_json = mcp_handle_line("{not valid json").unwrap();
+        assert!(bad_json.contains("-32700"));
     }
 }

@@ -304,7 +304,9 @@ impl ScanReport {
             "# PRISM Scan Report\n\n\
             - **Target:** `{}`\n\
             - **Preset:** `{}`\n\
-            - **Health Score:** **{}/100 (Grade {})**\n\
+            - **Security Score:** **{}/100 (Grade {})**\n\
+            - **Quality Score:** **{}/100 (Grade {})**\n\
+            - **Combined Score:** **{}/100 (Grade {})**\n\
             - **Files Scanned:** {}\n\
             - **Duration:** {} ms\n\
             - **Findings:** {} (Critical: {}, High: {}, Medium: {}, Low: {}, Info: {})\n\n\
@@ -312,6 +314,10 @@ impl ScanReport {
             |---|---|---|---|---|---|\n",
             self.target,
             self.preset,
+            self.summary.security_score,
+            self.summary.security_grade,
+            self.summary.quality_score,
+            self.summary.quality_grade,
             self.summary.score,
             self.summary.grade,
             self.summary.files_scanned,

@@ -493,10 +493,16 @@ fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
     if out.len() >= limit {
         return;
     }
-    if path.is_file() {
-        if let Ok(b) = std::fs::read(path) {
-            let take = (limit - out.len()).min(b.len());
-            out.extend_from_slice(&b[..take]);
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        let take = (limit - out.len()) as u64;
+        if let Ok(file) = std::fs::File::open(path) {
+            let _ = file.take(take).read_to_end(out);
         }
         return;
     }
@@ -504,6 +510,10 @@ fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
     for entry in entries.flatten() {
         if out.len() >= limit {
             break;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
         }
         let p = entry.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -515,6 +525,7 @@ fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
 }
 
 fn audit_http_url(url: &str) -> String {
+    use std::net::ToSocketAddrs;
     let Some(rest) = url.strip_prefix("http://") else {
         return "{\"error\":\"Provide an authorized http:// URL (e.g. http://127.0.0.1:8788)\"}".to_string();
     };
@@ -522,22 +533,61 @@ fn audit_http_url(url: &str) -> String {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
-    let addr = if host_port.contains(':') {
+    if host_port.contains('@') || host_port.is_empty() {
+        return "{\"error\":\"Invalid host or userinfo not permitted\"}".to_string();
+    }
+    let addr_str = if host_port.contains(':') {
         host_port.to_string()
     } else {
         format!("{}:80", host_port)
     };
-    let Ok(mut stream) = TcpStream::connect(&addr) else {
-        return format!("{{\"error\":\"Failed to connect to {}\"}}", json_escape(&addr));
+    let Ok(addrs) = addr_str.to_socket_addrs() else {
+        return format!("{{\"error\":\"Failed to resolve {}\"}}", json_escape(&addr_str));
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut selected = None;
+    for sa in addrs {
+        let ip = sa.ip();
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
+            std::net::IpAddr::V6(v6) => v6.is_unspecified(),
+        };
+        if blocked {
+            return "{\"error\":\"Blocked link-local/metadata/unspecified address\"}".to_string();
+        }
+        if selected.is_none() {
+            selected = Some(sa);
+        }
+    }
+    let Some(target_addr) = selected else {
+        return "{\"error\":\"No valid socket address resolved\"}".to_string();
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&target_addr, Duration::from_secs(3)) else {
+        return format!("{{\"error\":\"Failed to connect to {}\"}}", json_escape(&addr_str));
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let req = format!("GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", req_path, host_port);
     if stream.write_all(req.as_bytes()).is_err() {
         return "{\"error\":\"Failed to send request\"}".to_string();
     }
+    // Read strictly up to 16 KiB of response headers (stop at CRLFCRLF).
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
     let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
-    let headers_lower = raw.split_once("\r\n\r\n").map(|(h, _)| h).unwrap_or(&raw).to_ascii_lowercase();
+    while buf.len() < 16 * 1024 {
+        let Ok(n) = stream.read(&mut chunk) else { break };
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let s = String::from_utf8_lossy(&buf);
+        if let Some((hdrs, _)) = s.split_once("\r\n\r\n") {
+            raw = hdrs.to_string();
+            break;
+        }
+        raw = s.into_owned();
+    }
+    let headers_lower = raw.to_ascii_lowercase();
     let checks = [
         ("X-Content-Type-Options", "x-content-type-options"),
         ("X-Frame-Options", "x-frame-options"),
@@ -593,14 +643,25 @@ fn handle_conn(mut stream: TcpStream, scan_path: &Path) -> std::io::Result<()> {
     if reader.read_line(&mut req_line)? == 0 {
         return Ok(());
     }
+    let mut origin_header: Option<String> = None;
     loop {
         let mut l = String::new();
         if reader.read_line(&mut l)? == 0 || l == "\r\n" || l == "\n" {
             break;
         }
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("origin") {
+                origin_header = Some(v.trim().to_ascii_lowercase());
+            }
+        }
     }
+    let cross_origin = origin_header.as_deref().is_some_and(|o| {
+        !o.starts_with("http://127.0.0.1") && !o.starts_with("http://localhost")
+    });
     let parts: Vec<&str> = req_line.split_whitespace().collect();
-    let (status, ct, body) = if parts.len() >= 2 && parts[0] == "GET" {
+    let (status, ct, body) = if cross_origin {
+        ("403 Forbidden", "application/json", "{\"error\":\"cross-origin request blocked\"}".to_string())
+    } else if parts.len() >= 2 && parts[0] == "GET" {
         dispatch(parts[1], scan_path)
     } else {
         ("405 Method Not Allowed", "application/json", "{\"error\":\"method not allowed\"}".to_string())

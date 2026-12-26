@@ -172,12 +172,17 @@ pub fn evaluate_builtin_corpus() -> (ConfusionMatrix, Vec<String>) {
                     cm.fn_ += 1;
                     mismatches.push(format!("FN {}: expected {}", case.name, rule));
                 }
+                // Count any extra unexpected rules on positive fixtures as false positives.
+                for extra in ids.iter().filter(|&&id| id != rule) {
+                    cm.fp += 1;
+                    mismatches.push(format!("FP {}: unexpected extra rule {}", case.name, extra));
+                }
             }
             None => {
                 if findings.is_empty() {
                     cm.tn += 1;
                 } else {
-                    cm.fp += 1;
+                    cm.fp += findings.len();
                     mismatches.push(format!("FP {}: unexpected {:?}", case.name, ids));
                 }
             }

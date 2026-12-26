@@ -298,7 +298,7 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if matches.is_empty() && verdict == Verdict::CleanAccordingToAvailableEngines {
-        notes.push("No static indicator matched; absence of detection does not guarantee safety.".to_string());
+        notes.push("No built-in static indicator matched (external AV engines were not invoked; absence of detection does not guarantee safety).".to_string());
     }
 
     AvReport {

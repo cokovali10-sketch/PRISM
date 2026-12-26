@@ -124,13 +124,23 @@ pub fn analyze_storage(root: &Path) -> StorageReport {
             }
         }
         for group in by_hash.into_values() {
-            if group.len() > 1 {
+            if group.len() < 2 {
+                continue;
+            }
+            // Confirm exact byte-for-byte equality to eliminate hash-collision false positives.
+            let mut confirmed: Vec<String> = Vec::new();
+            for cand in group {
+                if confirmed.is_empty() || files_byte_equal(&root.join(&confirmed[0]), &root.join(&cand)) {
+                    confirmed.push(cand);
+                }
+            }
+            if confirmed.len() > 1 {
                 rep.duplicate_groups += 1;
-                rep.duplicate_wasted_bytes += size * (group.len() as u64 - 1);
+                rep.duplicate_wasted_bytes += size * (confirmed.len() as u64 - 1);
                 rep.items.push(StorageItem {
-                    path: group.join(" == "),
+                    path: confirmed.join(" == "),
                     kind: "duplicate".to_string(),
-                    bytes: size * (group.len() as u64 - 1),
+                    bytes: size * (confirmed.len() as u64 - 1),
                     risk: CleanupRisk::Review,
                 });
             }
@@ -150,12 +160,16 @@ fn walk_storage(
 ) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
         let p = entry.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name == ".git" {
             continue;
         }
-        if p.is_dir() {
+        if ft.is_dir() {
             if CACHE_DIRS.contains(&name) {
                 let sz = dir_size_bytes(&p);
                 rep.cache_bytes += sz;
@@ -169,7 +183,7 @@ fn walk_storage(
                 continue;
             }
             walk_storage(root, &p, rep, by_size);
-        } else if p.is_file() {
+        } else if ft.is_file() {
             let Ok(meta) = p.metadata() else { continue };
             let sz = meta.len();
             let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
@@ -205,14 +219,39 @@ fn dir_size_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
     let Ok(entries) = fs::read_dir(dir) else { return 0 };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
         let p = entry.path();
-        if p.is_dir() {
+        if ft.is_dir() {
             total += dir_size_bytes(&p);
-        } else if let Ok(m) = p.metadata() {
-            total += m.len();
+        } else if ft.is_file() {
+            if let Ok(m) = entry.metadata() {
+                total += m.len();
+            }
         }
     }
     total
+}
+
+fn files_byte_equal(a: &Path, b: &Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (File::open(a), File::open(b)) else {
+        return false;
+    };
+    let mut ba = [0u8; 32 * 1024];
+    let mut bb = [0u8; 32 * 1024];
+    loop {
+        let (Ok(na), Ok(nb)) = (fa.read(&mut ba), fb.read(&mut bb)) else {
+            return false;
+        };
+        if na != nb || ba[..na] != bb[..nb] {
+            return false;
+        }
+        if na == 0 {
+            return true;
+        }
+    }
 }
 
 fn hash_file_fnv1a(path: &Path) -> std::io::Result<u64> {
