@@ -17,6 +17,99 @@ pub struct CorrelatedRisk {
     pub evidence_kind: &'static str,
 }
 
+/// Relationship certainty between grouped findings (never claims causation without proof).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationKind {
+    ConfirmedCausal,
+    StrongCorrelation,
+    PossibleRelation,
+}
+
+impl RelationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RelationKind::ConfirmedCausal => "confirmed_causal",
+            RelationKind::StrongCorrelation => "strong_correlation",
+            RelationKind::PossibleRelation => "possible_relation",
+        }
+    }
+}
+
+/// A root-cause cluster grouping findings sharing the same rule pattern across files.
+#[derive(Debug, Clone)]
+pub struct RootCauseGroup {
+    pub id: String,
+    pub rule_id: String,
+    pub relation: RelationKind,
+    pub count: usize,
+    pub affected_files: Vec<String>,
+    pub recommendation: String,
+}
+
+impl RootCauseGroup {
+    pub fn to_json(&self) -> String {
+        let files: Vec<String> = self
+            .affected_files
+            .iter()
+            .map(|f| format!("\"{}\"", json_escape(f)))
+            .collect();
+        format!(
+            "{{\"id\":\"{}\",\"rule_id\":\"{}\",\"relation\":\"{}\",\"count\":{},\"affected_files\":[{}],\"recommendation\":\"{}\"}}",
+            json_escape(&self.id),
+            json_escape(&self.rule_id),
+            self.relation.as_str(),
+            self.count,
+            files.join(","),
+            json_escape(&self.recommendation),
+        )
+    }
+}
+
+/// Group deduplicated findings by rule pattern into candidate root-cause clusters.
+pub fn analyze_root_causes(report: &ScanReport) -> Vec<RootCauseGroup> {
+    let mut by_rule: HashMap<String, Vec<&Finding>> = HashMap::new();
+    let mut seen = HashSet::new();
+    for f in &report.findings {
+        if seen.insert(f.fingerprint.clone()) {
+            by_rule.entry(f.rule_id.clone()).or_default().push(f);
+        }
+    }
+
+    let mut groups: Vec<RootCauseGroup> = by_rule
+        .into_iter()
+        .map(|(rule_id, items)| {
+            let mut files: Vec<String> = items
+                .iter()
+                .map(|f| f.file.replace('\\', "/"))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            files.sort();
+            let count = items.len();
+            let relation = if count >= 2 && files.len() == 1 {
+                RelationKind::StrongCorrelation
+            } else {
+                RelationKind::PossibleRelation
+            };
+            let rec = items
+                .first()
+                .map(|f| f.remediation.clone())
+                .unwrap_or_default();
+            RootCauseGroup {
+                id: format!("rc:{}", rule_id.to_ascii_lowercase()),
+                rule_id,
+                relation,
+                count,
+                affected_files: files,
+                recommendation: rec,
+            }
+        })
+        .collect();
+
+    groups.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule_id.cmp(&b.rule_id)));
+    groups
+}
+
 /// Correlated report combining static findings with optional `(file, pagerank)` weights.
 #[derive(Debug, Clone, Default)]
 pub struct IntelligenceReport {
@@ -159,5 +252,11 @@ mod tests {
         assert_eq!(intel.duplicates_removed, 1);
         assert_eq!(intel.prioritized[0].file, "core.py");
         assert!(intel.prioritized[0].composite_score > intel.prioritized[1].composite_score);
+
+        let rc = analyze_root_causes(&rep);
+        assert_eq!(rc.len(), 1);
+        assert_eq!(rc[0].count, 2);
+        assert_eq!(rc[0].relation, RelationKind::PossibleRelation);
+        assert!(rc[0].to_json().contains("rc:prism-sast-eval"));
     }
 }
