@@ -213,9 +213,22 @@ pub fn scan_target_with_options(
         workers,
     );
 
-    if !baseline.is_empty() {
+    // Git-aware `.env` check: lower severity for untracked local `.env` files.
+    let mut adjusted = false;
+    for f in &mut report.findings {
+        if f.rule_id == "PRISM-CFG-ENV" && !is_git_tracked(scan_root, &f.file) {
+            f.severity = prism_core::Severity::Info;
+            f.title = "Local .env file present (not tracked by Git)".to_string();
+            f.remediation = "Verified untracked; keep .env listed in .gitignore.".to_string();
+            adjusted = true;
+        }
+    }
+
+    if !baseline.is_empty() || adjusted {
         let mut findings = report.findings;
-        findings.retain(|f| !baseline.contains(&f.fingerprint));
+        if !baseline.is_empty() {
+            findings.retain(|f| !baseline.contains(&f.fingerprint));
+        }
         report = ScanReport::build(
             target.display().to_string(),
             opts.preset.to_string(),

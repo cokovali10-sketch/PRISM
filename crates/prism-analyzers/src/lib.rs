@@ -301,8 +301,22 @@ fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>)
         let auth = &rest[..boundary];
         if let Some(at) = auth.rfind('@') {
             if let Some(colon) = auth[..at].find(':') {
+                let user = auth[..colon].to_ascii_lowercase();
                 let pass = &auth[colon + 1..at];
-                if !pass.is_empty() && !pass.contains('[') {
+                let pass_lower = pass.to_ascii_lowercase();
+                let is_placeholder = matches!(
+                    pass_lower.as_str(),
+                    "pass"
+                        | "password"
+                        | "pwd"
+                        | "secret"
+                        | "changeme"
+                        | "xxx"
+                        | "***"
+                        | "your_password"
+                ) || (user == "user" && pass_lower == "pass");
+                if !pass.is_empty() && !pass.contains('[') && !pass.contains('<') && !is_placeholder
+                {
                     push_finding(
                         out,
                         "PRISM-SEC-URLPASS",
@@ -630,6 +644,9 @@ mod tests {
         let css = "https://fonts.googleapis.com/css2?family=Inter:wght@400;600";
         let findings = analyze_file("index.html", css, &all_cats());
         assert!(findings.is_empty());
+
+        let doc_url = "e.g. 'postgresql://user:pass@host:5432/dbname'";
+        assert!(analyze_file("tools.py", doc_url, &all_cats()).is_empty());
     }
 
     #[test]
