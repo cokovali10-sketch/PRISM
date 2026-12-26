@@ -81,3 +81,11 @@ fn unchecked_malloc_vs_checked_malloc() {
     assert!(rule_ids(vuln).contains("PRISM-C-UNCHECKED-MALLOC"));
     assert!(!rule_ids(fixed).contains("PRISM-C-UNCHECKED-MALLOC"));
 }
+
+#[test]
+fn use_after_free_vs_null_after_free() {
+    let vuln = "void f(struct obj *p) {\n    kfree(p);\n    p->count++;\n}\n";
+    let fixed = "void f(struct obj *p) {\n    p->count++;\n    kfree(p);\n    p = NULL;\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-USE-AFTER-FREE"));
+    assert!(!rule_ids(fixed).contains("PRISM-C-USE-AFTER-FREE"));
+}

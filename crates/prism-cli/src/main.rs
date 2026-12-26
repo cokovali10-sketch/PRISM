@@ -149,6 +149,11 @@ fn cmd_suite(args: &[String]) -> ExitCode {
         None
     };
 
+    let c_findings = if run_vulns {
+        audit_c_path(path).unwrap_or_default().len()
+    } else {
+        0
+    };
     let vuln_count = scan
         .as_ref()
         .map(|s| {
@@ -212,10 +217,11 @@ fn cmd_suite(args: &[String]) -> ExitCode {
 
     if as_json {
         println!(
-            "{{\"suite\":\"{}\",\"target\":\"{}\",\"vulns\":{{\"findings\":{},\"security_score\":{}}},\"flaws\":{{\"quality_findings\":{},\"quality_score\":{},\"cycles\":{},\"max_fan_out\":{}}},\"malware\":{{\"external_engines_detected\":{}}},\"cache\":{{\"cache_mb\":{:.2},\"duplicate_groups\":{}}},\"errors\":{{\"expired_dates\":{}}}}}",
+            "{{\"suite\":\"{}\",\"target\":\"{}\",\"vulns\":{{\"findings\":{},\"c_audit_findings\":{},\"security_score\":{}}},\"flaws\":{{\"quality_findings\":{},\"quality_score\":{},\"cycles\":{},\"max_fan_out\":{}}},\"malware\":{{\"external_engines_detected\":{}}},\"cache\":{{\"cache_mb\":{:.2},\"duplicate_groups\":{}}},\"errors\":{{\"expired_dates\":{}}}}}",
             json_escape(&group),
             json_escape(target),
             vuln_count,
+            c_findings,
             sec_score,
             quality_count,
             qual_score,
@@ -233,10 +239,14 @@ fn cmd_suite(args: &[String]) -> ExitCode {
             target
         );
         if run_vulns {
-            let tag = if vuln_count == 0 { "PASS" } else { "WARN" };
+            let tag = if vuln_count == 0 && c_findings == 0 {
+                "PASS"
+            } else {
+                "WARN"
+            };
             println!(
-                "  [{}] VULNS   : {} security finding(s) | security_score={}/100",
-                tag, vuln_count, sec_score
+                "  [{}] VULNS   : {} security finding(s) | {} C/Linux finding(s) | security_score={}/100",
+                tag, vuln_count, c_findings, sec_score
             );
         }
         if run_flaws {

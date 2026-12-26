@@ -1,47 +1,39 @@
-# PRISM v5.1.0
+# PRISM v8.1.0
 
 **One scanner. Every target. Zero blind spots.**
 
-PRISM is a zero-dependency, local-first universal diagnostic, security, math/physics analysis, and MCP platform written in Rust (edition 2021).
+PRISM is a zero-dependency, local-first universal diagnostic, security, structural C/Linux auditing, math/physics analysis, and MCP platform written in Rust (edition 2021).
 
 ## Highlights
-- **Zero external runtime dependencies** across **8 workspace crates**.
-- **Split scoring model**: independent `security_score` / `security_grade` and `quality_score` / `quality_grade` (plus combined `score` / `grade`) in JSON, Markdown, and scan history.
-- **12 registered analyzers**: Secrets, Heuristic SAST, Config/Dockerfile, Privacy/PII, Code Quality, AI Safety (prompt injection), SCA Lockfile Inventory & CycloneDX 1.5 SBOM, Offline Advisory Matcher, Log Intelligence (`FFT` / `Z-score` / `CUSUM`), Dependency Graph (`Tarjan SCC` / `PageRank`), Container/Cloud IaC (Kubernetes, Terraform, GitHub Actions), SQLite 3 Header Diagnostics, and Database URI/TLS Auditor (SQLite, PostgreSQL, MySQL, MariaDB, MongoDB, Redis).
-- **Static Antivirus Intelligence (`prism-antivirus`)**: PE32/PE32+, ELF32/ELF64, Mach-O header parsers, lightweight YARA-style matcher, bounded entropy, external engine availability probe (`clamscan`, `yara`, Microsoft Defender), and honest verdict taxonomy.
-- **Parallel & symlink-safe pipeline**: `scan_target()` uses the bounded `std::thread::scope` pool with 64 KiB streaming reads and skips symlinks in all directory walkers.
-- **Hardened local Glassmorphism UI (`prism ui` / `prism desktop`)**: loopback-only `127.0.0.1`, Origin check, bounded `File::take()` reads, SSRF guard on link-local/unspecified/userinfo URLs, and 16 KiB header read cap.
-- **Strict JSON-RPC 2.0 MCP Server (`prism mcp`)**: custom RFC 8259 recursive-descent JSON parser (`-32700` on malformed JSON, string & numeric IDs), **14 typed tools**, `resources`, and `prompts`.
-- **Cross-Analyzer Intelligence & Storage**: dedup + PageRank-weighted risk correlation (`prism correlate`), read-only storage/cache/duplicate detector with byte-for-byte confirmation (`prism storage`).
-- **Analyzer Quality Lab**: `prism accuracy` evaluates `analyze_file()` on an inline labeled corpus (counting extra unexpected findings as `FP`).
+- **Zero external runtime dependencies** across **9 workspace crates**.
+- **Structural C/Linux Analyzer (`prism-c-audit`)**: comment/string-stripping C lexer + **9 rules** (`PRISM-C-UNBOUNDED-COPY`, `PRISM-C-ALLOC-OVERFLOW` with binary-vs-unary `*` distinction, `PRISM-C-COPY-USER-UNCHECKED`, `PRISM-C-DEREF-BEFORE-CHECK`, `PRISM-C-CMD-INJECTION`, `PRISM-C-FORMAT-STRING`, `PRISM-C-DOUBLE-FREE`, `PRISM-C-UNCHECKED-MALLOC`, `PRISM-C-USE-AFTER-FREE`) validated by a differential `vulnerable`/`fixed` CVE-pair test suite.
+- **Grouped Diagnostic Suites (`prism suite`)**: `vulns`, `flaws`, `malware`, `cache`, `errors`, `all` (including C/Linux counts and expired ISO dates).
+- **Split & Explainable Scoring**: independent `security_score`/`security_grade` and `quality_score`/`quality_grade` (`explain_scores()`).
+- **13 registered analyzers**: Secrets (word-boundary + AWS example guard), context-aware Heuristic SAST (static vs dynamic `.innerHTML`), Config/Dockerfile, Privacy/PII, Code Quality, AI Safety, SCA & CycloneDX 1.5 SBOM, Offline Advisory Matcher, Log Intelligence (`FFT` / `Z-score` / `CUSUM`), Dependency Graph (`Tarjan SCC` / `PageRank` / `fan-in` / `fan-out`), IaC (K8s, Terraform, GitHub Actions), SQLite 3 Header Diagnostics, Database URI/TLS Auditor (6 engines), and Expired Date Detector.
+- **Static Antivirus Intelligence (`prism-antivirus`)**: PE32/PE32+, ELF32/ELF64, Mach-O headers, YARA-style matcher, entropy, opt-in `clamscan`/`yara` runner with truthful `EngineExecState`.
+- **Native Windows Security Audit (`prism system --audit`)**: read-only `SecurityCenter2` AV products, Firewall profiles, non-loopback listening ports, `HKCU\Run` autorun count.
+- **Parallel, Checkpoint-Safe Pipeline**: `SymlinkPolicy::NeverFollow`, `ScanBudget`, `CancellationToken`, `ScanCheckpoint` (FNV-1a integrity), byte-for-byte duplicate check (`prism storage`), skips `site-packages` & `.cargo/registry`.
+- **Strict JSON-RPC 2.0 MCP Server (`prism mcp`)**: custom RFC 8259 parser (`-32700`), **18 typed tools**, `resources`, and `prompts`.
+- **Hardened Loopback Glassmorphism UI (`prism ui` / `prism desktop`)**: `127.0.0.1` only, Origin guard, bounded `File::take()` reads, SSRF IP blocker (IPv4/IPv6/mapped), 16 KiB header cap.
 
 ## Quick Start
 ```bash
 cargo build --release --bin prism
+./target/release/prism suite all .
+./target/release/prism c-audit ./src
+./target/release/prism system --audit
 ./target/release/prism doctor
-./target/release/prism scan . --preset security --exclude-tests
 ./target/release/prism accuracy
-./target/release/prism correlate .
-./target/release/prism storage .
-./target/release/prism av ./target/release/prism
-./target/release/prism graph .
-./target/release/prism sca . --format sbom
-./target/release/prism bench --scale 1000
 ./target/release/prism mcp
 ./target/release/prism desktop .
 ```
 
 ## Verification
 ```bash
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
-
-## Honest Limitations
-- `prism accuracy` runs on a 20-case synthetic inline corpus — it verifies rule regressions, not real-world zero-day precision/recall.
-- `prism-antivirus` runs local static heuristics only; external AV engines are detected by `prism doctor` but not automatically invoked during scans.
-- CVE matching requires a user-supplied offline advisory file (`--advisories`).
-- `quality_score` currently reflects `Category::Quality` findings only; graph/log/SQLite reports remain separate.
 
 ## License
 MIT

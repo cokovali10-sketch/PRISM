@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.1.0] - 2026-12-27
+### Added
+- Rule 9 in `prism-c-audit`: **`PRISM-C-USE-AFTER-FREE`** with differential `vulnerable`/`fixed` test (`use_after_free_vs_null_after_free`).
+- Rule 8 **`PRISM-C-UNCHECKED-MALLOC`** and `has_binary_multiply()` fix (eliminates unary `*` false positives in `realloc(*buf, *cap)`).
+- Wired `prism-c-audit` findings directly into `prism suite vulns` / `prism suite all`.
+- Synced `README.md` to `v8.1.0` (9 crates, 13 analyzers, 18 MCP tools, 9 C/Linux rules).
+
 ## [8.0.0] - 2026-12-27
 ### Added
 - New zero-dependency crate **`prism-c-audit`** (9 workspace crates total):

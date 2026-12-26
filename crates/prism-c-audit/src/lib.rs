@@ -10,6 +10,7 @@
 //! 6. `PRISM-C-FORMAT-STRING`: non-literal format argument to `printf`/`fprintf`/`syslog`/`printk`.
 //! 7. `PRISM-C-DOUBLE-FREE`: duplicate `free(p)`/`kfree(p)` in the same scope without `p = NULL`.
 //! 8. `PRISM-C-UNCHECKED-MALLOC`: `malloc`/`calloc`/`kmalloc`/`kzalloc`/`realloc` assignment without a following NULL check.
+//! 9. `PRISM-C-USE-AFTER-FREE`: `ptr->field` dereferenced after `free(ptr)`/`kfree(ptr)` in the same scope without `ptr = NULL`.
 
 pub mod tokenizer;
 
@@ -71,9 +72,24 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
             }
         }
 
-        // Track `var->...` dereferences inside function bodies.
+        // Track `var->...` dereferences inside function bodies (and flag use-after-free).
         if brace_depth > 0 && i + 1 < toks.len() && toks[i + 1].kind == TokenKind::Arrow {
             if let TokenKind::Ident(var) = &toks[i].kind {
+                if let Some((free_line, _)) = freed.get(var).copied() {
+                    if toks[i].line >= free_line {
+                        push_finding(
+                            &mut out,
+                            "PRISM-C-USE-AFTER-FREE",
+                            Severity::Critical,
+                            Confidence::Medium,
+                            &format!("Potential use-after-free of `{}`", var),
+                            rel_path,
+                            toks[i].line,
+                            &format!("{}->... after free at line {}", var, free_line),
+                            "Do not dereference pointers after freeing; set `ptr = NULL` on free.",
+                        );
+                    }
+                }
                 derefed
                     .entry(var.clone())
                     .or_insert((toks[i].line, brace_depth));
