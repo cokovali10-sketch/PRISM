@@ -19,6 +19,7 @@ const DEFAULT_SKIP_DIRS: &[&str] = &[
     ".git",
     "target",
     "node_modules",
+    "site-packages",
     "__pycache__",
     ".venv",
     "venv",

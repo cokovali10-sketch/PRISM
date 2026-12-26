@@ -249,7 +249,15 @@ fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>)
     ];
 
     for &(prefix, rule_id, title, min_len) in rules {
-        if let Some(pos) = line.find(prefix) {
+        let mut search_from = 0;
+        while let Some(rel_pos) = line[search_from..].find(prefix) {
+            let pos = search_from + rel_pos;
+            search_from = pos + prefix.len();
+            // Require a word boundary before the token prefix to avoid matching substrings like `dask-...`.
+            let prev_char = line[..pos].chars().next_back();
+            if prev_char.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
             let tok_len = line[pos..]
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
@@ -257,6 +265,15 @@ fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>)
                 .sum::<usize>();
             if tok_len >= min_len {
                 let tok = &line[pos..pos + tok_len];
+                if rule_id == "PRISM-SEC-AWS" && tok.eq_ignore_ascii_case("AKIAIOSFODNN7EXAMPLE") {
+                    continue;
+                }
+                if rule_id == "PRISM-SEC-OPENAI"
+                    && (!tok.bytes().any(|b| b.is_ascii_digit())
+                        || !tok.bytes().any(|b| b.is_ascii_alphabetic()))
+                {
+                    continue;
+                }
                 let preview = format!("{}***{}", prefix, &tok[tok.len().saturating_sub(4)..]);
                 push_finding(
                     out,
@@ -647,6 +664,26 @@ mod tests {
 
         let doc_url = "e.g. 'postgresql://user:pass@host:5432/dbname'";
         assert!(analyze_file("tools.py", doc_url, &all_cats()).is_empty());
+
+        let word_fp = "narwhals_dask-column-types-and-more = 1\n";
+        assert!(analyze_file("df.py", word_fp, &all_cats()).is_empty());
+
+        let aws_doc = "example_key = 'AKIAIOSFODNN7EXAMPLE'\n";
+        assert!(analyze_file("sts.h", aws_doc, &all_cats()).is_empty());
+
+        let real_like = "OPENAI = 'sk-proj1234567890abcdefghij12'\nAWS = 'AKIA1234567890ABCDEF'\n";
+        let real_ids: HashSet<&str> = analyze_file("leak.py", real_like, &all_cats())
+            .into_iter()
+            .map(|f| {
+                if f.rule_id == "PRISM-SEC-OPENAI" {
+                    "PRISM-SEC-OPENAI"
+                } else {
+                    "PRISM-SEC-AWS"
+                }
+            })
+            .collect();
+        assert!(real_ids.contains("PRISM-SEC-OPENAI"));
+        assert!(real_ids.contains("PRISM-SEC-AWS"));
     }
 
     #[test]
