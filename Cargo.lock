@@ -16,6 +16,7 @@ dependencies = [
  "prism-analyzers",
  "prism-core",
  "prism-engine",
+ "prism-math",
  "prism-ui",
 ]
 
@@ -30,6 +31,10 @@ dependencies = [
  "prism-analyzers",
  "prism-core",
 ]
+
+[[package]]
+name = "prism-math"
+version = "0.1.0"
 
 [[package]]
 name = "prism-ui"

@@ -1,8 +1,12 @@
-//! PRISM CLI — Universal local-first scanner for security, secrets, configs, privacy, quality, and AI safety.
+//! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
+use prism_core::json_escape;
 use prism_engine::{save_baseline, scan_target};
+use prism_math::{byte_diversity_ratio, shannon_entropy, sliding_entropy};
 use prism_ui::serve_ui;
 use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -26,6 +30,9 @@ fn main() -> ExitCode {
         }
         "scan" => cmd_scan(&args[1..]),
         "baseline" => cmd_baseline(&args[1..]),
+        "math" => cmd_math(&args[1..]),
+        "diff" => cmd_diff(&args[1..]),
+        "mcp" => cmd_mcp(),
         "ui" => cmd_ui(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `prism help` for usage.", other);
@@ -40,7 +47,10 @@ fn print_help() {
 USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>]\n\
     prism baseline [path] [--preset full] [--out .prism-baseline.txt]\n\
-    prism ui [path] [--port 8788]\n\
+    prism math <file>                                     Entropy, diversity & packing analysis\n\
+    prism diff <old_report.json> <new_report.json>        Compare two PRISM JSON scan reports\n\
+    prism mcp                                             Start stdio JSON-RPC 2.0 MCP server\n\
+    prism ui [path] [--port 8788]                         Launch local dark-mode dashboard\n\
     prism version\n",
         VERSION
     );
@@ -126,6 +136,144 @@ fn cmd_baseline(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn cmd_math(args: &[String]) -> ExitCode {
+    let Some(file_arg) = args.first() else {
+        eprintln!("Usage: prism math <file>");
+        return ExitCode::from(2);
+    };
+    let bytes = match fs::read(file_arg) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Failed to read {}: {}", file_arg, e);
+            return ExitCode::from(1);
+        }
+    };
+    let entropy = shannon_entropy(&bytes);
+    let diversity = byte_diversity_ratio(&bytes);
+    let windows = sliding_entropy(&bytes, 256, 256);
+    let peak = windows.iter().map(|&(_, h)| h).fold(0.0f64, f64::max);
+    let packed_hint = if peak >= 7.2 {
+        "HIGH (possible encrypted/compressed/packed section)"
+    } else if peak >= 5.5 {
+        "MEDIUM (dense text/code)"
+    } else {
+        "LOW (normal structured content)"
+    };
+    println!(
+        "PRISM Math Analysis: {}\n\
+         - size_bytes      : {}\n\
+         - shannon_entropy : {:.4} bits/byte (max 8.0)\n\
+         - peak_window_H   : {:.4} bits/byte (256B windows, {} windows)\n\
+         - byte_diversity  : {:.2}% ({} / 256)\n\
+         - anomaly_hint    : {}",
+        file_arg,
+        bytes.len(),
+        entropy,
+        peak,
+        windows.len(),
+        diversity * 100.0,
+        (diversity * 256.0).round() as usize,
+        packed_hint
+    );
+    ExitCode::SUCCESS
+}
+
+fn cmd_diff(args: &[String]) -> ExitCode {
+    if args.len() < 2 {
+        eprintln!("Usage: prism diff <old_report.json> <new_report.json>");
+        return ExitCode::from(2);
+    }
+    let old_json = match fs::read_to_string(&args[0]) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let new_json = match fs::read_to_string(&args[1]) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let old_score = extract_num(&old_json, "score").unwrap_or(0) as isize;
+    let new_score = extract_num(&new_json, "score").unwrap_or(0) as isize;
+    let old_total = extract_num(&old_json, "total_findings").unwrap_or(0) as isize;
+    let new_total = extract_num(&new_json, "total_findings").unwrap_or(0) as isize;
+    println!(
+        "PRISM Report Diff:\n\
+         - score          : {} -> {} ({:+})\n\
+         - total_findings : {} -> {} ({:+})",
+        old_score,
+        new_score,
+        new_score - old_score,
+        old_total,
+        new_total,
+        new_total - old_total
+    );
+    ExitCode::SUCCESS
+}
+
+fn extract_num(json: &str, key: &str) -> Option<usize> {
+    let needle = format!("\"{}\":", key);
+    let pos = json.find(&needle)?;
+    let num: String = json[pos + needle.len()..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    num.parse().ok()
+}
+
+fn cmd_mcp() -> ExitCode {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in BufReader::new(stdin.lock()).lines() {
+        let Ok(line) = line_res else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let id = extract_num(&line, "id")
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "null".to_string());
+        let resp = if line.contains("\"initialize\"") {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{{\"name\":\"prism\",\"version\":\"{}\"}},\"capabilities\":{{\"tools\":{{}}}}}}}}",
+                id, VERSION
+            )
+        } else if line.contains("\"tools/list\"") {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"prism_scan\",\"description\":\"Scan a directory for secrets, SAST, config, privacy, quality, and AI safety issues.\"}},{{\"name\":\"prism_entropy\",\"description\":\"Compute Shannon entropy and peak window entropy for a file.\"}}]}}}}\n",
+                id
+            )
+        } else if line.contains("\"prism_scan\"") {
+            match scan_target(Path::new("."), "full", None) {
+                Ok(r) => format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}]}}}}\n",
+                    id,
+                    json_escape(&r.to_json())
+                ),
+                Err(e) => format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32000,\"message\":\"{}\"}}}}",
+                    id,
+                    json_escape(&e)
+                ),
+            }
+        } else {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not supported\"}}}}",
+                id
+            )
+        };
+        let _ = writeln!(out, "{}", resp.trim_end());
+        let _ = out.flush();
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_ui(args: &[String]) -> ExitCode {

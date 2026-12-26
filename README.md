@@ -2,18 +2,18 @@
 
 > *One scanner. Every target. Zero blind spots.*
 
-**PRISM** is a zero-dependency Rust universal local-first scanner for **secrets, SAST vulnerabilities, misconfigurations, privacy/PII leaks, code quality, and AI prompt-injection risks** — with a built-in dark-mode web dashboard, baseline filtering, health grading (A–F), and SARIF 2.1.0 export.
+**PRISM** is a zero-dependency Rust universal local-first scanner combining **security, secrets, SAST, misconfigurations, privacy/PII, code quality, AI prompt-safety** with a **mathematical & physics analysis engine (`prism-math`)**, a built-in dark-mode web dashboard, an MCP server, baseline filtering, health grading (A–F), and SARIF 2.1.0 export.
 
-## Analyzers (v0.1.0)
+## Crates (6 crates, 0 external dependencies)
 
-| Category | Checks |
+| Crate | Purpose |
 |---|---|
-| `secrets` | GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe tokens, PEM private keys, URL/DB credentials |
-| `sast` | `shell=True`, `verify=False`, `eval()`, `innerHTML` / `dangerouslySetInnerHTML`, wildcard CORS |
-| `config` | `.env` presence, Dockerfile `:latest`, `USER root` |
-| `privacy` | Potential PII / email addresses in log files |
-| `quality` | `TODO`/`FIXME`/`HACK`/`XXX` debt markers, oversized files (>1000 lines) |
-| `ai-safety` | Prompt-injection markers in docs/skills/code |
+| `prism-core` | Finding model, A–F health score, FNV-1a fingerprints, JSON/SARIF 2.1.0/Markdown export |
+| `prism-math` | Shannon entropy, sliding heatmap, KL-divergence, Tarjan SCC, PageRank, Radix-2 FFT, Z-score, CUSUM, Bayesian risk fusion, Euler characteristic |
+| `prism-analyzers` | 6 analyzers: `secrets`, `sast`, `config`, `privacy`, `quality`, `ai-safety` |
+| `prism-engine` | Recursive scanner, presets (`quick`, `security`, `full`), `.prismignore`, baseline filtering |
+| `prism-ui` | Zero-dependency local dark-mode HTTP dashboard (`prism ui`) |
+| `prism-cli` | Single `prism` binary (`scan`, `baseline`, `math`, `diff`, `mcp`, `ui`, `version`) |
 
 ## Quick Start
 
@@ -21,28 +21,32 @@
 cargo build --release --bin prism
 cargo test --workspace
 
-# Run full scan
+# Full scan (A-F health score)
 prism scan .
 
-# Security preset + SARIF for GitHub Security tab
+# Security preset + SARIF 2.1.0 for GitHub Security tab
 prism scan . --preset security --format sarif > prism.sarif
 
-# Markdown report for PRs
-prism scan . --format md > report.md
+# Mathematical entropy & packing analysis of any file/binary
+prism math target/release/prism.exe
 
-# Save baseline so CI fails only on new findings
+# Compare two scan JSON reports
+prism diff old.json new.json
+
+# Baseline filtering
 prism baseline . --out .prism-baseline.txt
 prism scan . --baseline .prism-baseline.txt
 
-# Launch local dark-mode dashboard (http://127.0.0.1:8788)
+# Launch dark-mode web UI (http://127.0.0.1:8788)
 prism ui . --port 8788
+
+# Start stdio JSON-RPC 2.0 MCP server for AI coding agents
+prism mcp
 ```
 
-## Roadmap
-- [x] v0.1: Zero-dep Rust core (5 crates), 6 analyzers, A–F health score, `.prismignore`, baseline, JSON/SARIF/MD export, local dark-mode web UI
-- [ ] v0.2: Git history secret scanning, lockfile SCA checks, `prism diff`
-- [ ] v0.3: Built-in `prism mcp` server for AI coding agents & pre-commit hook
-- [ ] v0.4: Custom TOML/YAML rules & WASM analyzer plugins
+## Documentation
+- [Mathematical & Physics Engine](docs/MATH_ENGINE.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 MIT
