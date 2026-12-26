@@ -95,3 +95,18 @@ fn reassigned_pointer_is_not_double_free() {
     let safe = "void test_reuse(void) {\n    void *p = malloc(8);\n    free(p);\n    p = malloc(16);\n    free(p);\n}\n";
     assert!(!rule_ids(safe).contains("PRISM-C-DOUBLE-FREE"));
 }
+
+#[test]
+fn taint_from_copy_from_user_and_error_path_free() {
+    let vuln = "void *h(size_t *sz, void __user *u) {\n    copy_from_user(sz, u, sizeof(*sz));\n    return kmalloc(sz, GFP_KERNEL);\n}\n";
+    assert!(rule_ids(vuln).contains("PRISM-C-TAINT-SINK"));
+
+    let gzlib_pattern = "void *open_gz(struct s *state) {\n    if (!state) {\n        free(state);\n        return NULL;\n    }\n    state->fd = 1;\n    return state;\n}\n";
+    assert!(!rule_ids(gzlib_pattern).contains("PRISM-C-USE-AFTER-FREE"));
+}
+
+#[test]
+fn bounds_checked_capacity_suppresses_alloc_overflow() {
+    let safe = "void *grow(void *p, size_t cap) {\n    if (cap > 1024)\n        return NULL;\n    return realloc(p, cap * sizeof(int));\n}\n";
+    assert!(!rule_ids(safe).contains("PRISM-C-ALLOC-OVERFLOW"));
+}

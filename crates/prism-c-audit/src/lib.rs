@@ -10,7 +10,8 @@
 //! 6. `PRISM-C-FORMAT-STRING`: non-literal format argument to `printf`/`fprintf`/`syslog`/`printk`.
 //! 7. `PRISM-C-DOUBLE-FREE`: duplicate `free(p)`/`kfree(p)` in the same scope without `p = NULL`.
 //! 8. `PRISM-C-UNCHECKED-MALLOC`: `malloc`/`calloc`/`kmalloc`/`kzalloc`/`realloc` assignment without a following NULL check.
-//! 9. `PRISM-C-USE-AFTER-FREE`: `ptr->field` dereferenced after `free(ptr)`/`kfree(ptr)` in the same scope without `ptr = NULL`.
+//! 9. `PRISM-C-USE-AFTER-FREE`: `ptr->field` dereferenced after `free(ptr)`/`kfree(p)` in the same scope (error-path `return`/`goto` aware).
+//! 10. `PRISM-C-TAINT-SINK`: intra-procedural taint propagation from untrusted sources (`getenv`, `recv`, `read`, `fgets`, `copy_from_user`) to dangerous sinks (`system`, `popen`, `printf`, `memcpy` length, `malloc`/`kmalloc`).
 
 pub mod external;
 pub mod tokenizer;
@@ -30,36 +31,61 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut i = 0usize;
 
-    // Scope-tracked maps for deref-before-check and double-free (depth 0 = file scope).
+    // Scope-tracked maps for deref-before-check, double-free, taint, and bounds checks.
     let mut brace_depth = 0usize;
     let mut derefed: HashMap<String, (usize, usize)> = HashMap::new(); // var -> (line, depth)
     let mut freed: HashMap<String, (usize, usize)> = HashMap::new(); // var -> (line, depth)
+    let mut tainted: HashMap<String, (usize, String)> = HashMap::new(); // var -> (depth, source)
+    let mut guarded_vars: HashMap<String, usize> = HashMap::new(); // var -> depth
+    let mut block_terminated: Vec<bool> = Vec::new();
 
     while i < toks.len() {
         match &toks[i].kind {
             TokenKind::LBrace => {
                 brace_depth += 1;
+                block_terminated.push(false);
                 i += 1;
                 continue;
             }
             TokenKind::RBrace => {
+                let ended_with_exit = block_terminated.pop().unwrap_or(false);
+                if ended_with_exit {
+                    // Error-path block (`if (...) { free(x); return -1; }`) does not leak freed state past `}`.
+                    freed.retain(|_, (_, d)| *d < brace_depth);
+                }
                 derefed.retain(|_, (_, d)| *d < brace_depth);
-                freed.retain(|_, (_, d)| *d < brace_depth);
+                tainted.retain(|_, (d, _)| *d < brace_depth);
+                guarded_vars.retain(|_, d| *d < brace_depth);
                 brace_depth = brace_depth.saturating_sub(1);
                 if brace_depth == 0 {
                     derefed.clear();
                     freed.clear();
+                    tainted.clear();
+                    guarded_vars.clear();
+                    block_terminated.clear();
                 }
                 i += 1;
                 continue;
             }
+            TokenKind::Ident(kw) if kw == "return" || kw == "goto" => {
+                if let Some(last) = block_terminated.last_mut() {
+                    *last = true;
+                }
+            }
             _ => {}
         }
 
-        // Detect `ptr = <expr>` (excluding `==`) resetting freed tracking.
+        // Detect `ptr = <expr>` resetting freed tracking and propagating taint.
         if i + 1 < toks.len() && toks[i + 1].kind == TokenKind::Eq {
             if let TokenKind::Ident(var) = &toks[i].kind {
                 freed.remove(var);
+                if i + 2 < toks.len() {
+                    if let TokenKind::Ident(rhs) = &toks[i + 2].kind {
+                        if let Some((_, src_name)) = tainted.get(rhs).cloned() {
+                            tainted.insert(var.clone(), (brace_depth, src_name));
+                        }
+                    }
+                }
             }
         }
 
@@ -87,10 +113,17 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
             }
         }
 
-        // Detect `if (!var)` or `if (var == NULL)` after `var->` in the same function.
+        // Track bounds checks `if (var > ...)` / `if (var < ...)` to reduce alloc-overflow FPs.
         if brace_depth > 0 && matches!(&toks[i].kind, TokenKind::Ident(k) if k == "if") {
             if let Some((lp, rp)) = find_call_parens(&toks, i) {
                 let cond = &toks[lp + 1..rp];
+                if cond.len() >= 3
+                    && matches!(cond[1].kind, TokenKind::Other('>') | TokenKind::Other('<'))
+                {
+                    if let TokenKind::Ident(v) = &cond[0].kind {
+                        guarded_vars.insert(v.clone(), brace_depth);
+                    }
+                }
                 if let Some(checked) = extract_null_check_var(cond) {
                     if let Some((dline, _)) = derefed.get(&checked).copied() {
                         if dline < toks[i].line {
@@ -142,7 +175,12 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                             args.first()
                         };
                         if let Some(arg) = size_arg {
-                            if has_binary_multiply(arg) && !is_safe_single_sizeof(arg) {
+                            let has_guard = arg.iter().any(|t| match &t.kind {
+                                TokenKind::Ident(v) => guarded_vars.contains_key(v),
+                                _ => false,
+                            });
+                            if has_binary_multiply(arg) && !is_safe_single_sizeof(arg) && !has_guard
+                            {
                                 push_finding(
                                     &mut out,
                                     "PRISM-C-ALLOC-OVERFLOW",
@@ -156,6 +194,22 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                                     line,
                                     &format!("{}(... * ...)", name),
                                     "Use `calloc`, `kmalloc_array`, `kcalloc`, or `array_size()`.",
+                                );
+                            }
+                            if let Some((tvar, tsrc)) = find_tainted_ident(arg, &tainted) {
+                                push_finding(
+                                    &mut out,
+                                    "PRISM-C-TAINT-SINK",
+                                    Severity::High,
+                                    Confidence::Medium,
+                                    &format!(
+                                        "Tainted size `{}` (from `{}`) passed to `{}`",
+                                        tvar, tsrc, name
+                                    ),
+                                    rel_path,
+                                    line,
+                                    &format!("{}({} from {})", name, tvar, tsrc),
+                                    "Validate and cap untrusted sizes before allocation.",
                                 );
                             }
                         }
@@ -178,7 +232,47 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                             }
                         }
                     }
+                    "getenv" => {
+                        if let Some(lhs) = assigned_lhs_var(&toks, i) {
+                            tainted.insert(lhs, (brace_depth, "getenv".to_string()));
+                        }
+                    }
+                    "fgets" => {
+                        if let Some(buf) = args.first().and_then(|a| first_ident(a)) {
+                            tainted.insert(buf, (brace_depth, "fgets".to_string()));
+                        }
+                    }
+                    "read" | "recv" => {
+                        if let Some(buf) = args.get(1).and_then(|a| first_ident(a)) {
+                            tainted.insert(buf, (brace_depth, name.clone()));
+                        }
+                    }
+                    "memcpy" | "memmove" => {
+                        if let Some(len_arg) = args.get(2) {
+                            if let Some((tvar, tsrc)) = find_tainted_ident(len_arg, &tainted) {
+                                push_finding(
+                                    &mut out,
+                                    "PRISM-C-TAINT-SINK",
+                                    Severity::Critical,
+                                    Confidence::Medium,
+                                    &format!(
+                                        "Tainted length `{}` (from `{}`) passed to `{}`",
+                                        tvar, tsrc, name
+                                    ),
+                                    rel_path,
+                                    line,
+                                    &format!("{}(..., {}, {})", name, tvar, tsrc),
+                                    "Bounds-check untrusted length against destination buffer size.",
+                                );
+                            }
+                        }
+                    }
                     "copy_from_user" | "copy_to_user" => {
+                        if name == "copy_from_user" {
+                            if let Some(dst) = args.first().and_then(|a| first_ident(a)) {
+                                tainted.insert(dst, (brace_depth, "copy_from_user".to_string()));
+                            }
+                        }
                         if !is_return_value_checked(&toks, i) {
                             push_finding(
                                 &mut out,
@@ -409,6 +503,23 @@ fn has_binary_multiply(arg: &[Token]) -> bool {
                 w[0].kind,
                 TokenKind::Ident(_) | TokenKind::Number(_) | TokenKind::RParen
             )
+    })
+}
+
+fn first_ident(arg: &[Token]) -> Option<String> {
+    arg.iter().find_map(|t| match &t.kind {
+        TokenKind::Ident(s) => Some(s.clone()),
+        _ => None,
+    })
+}
+
+fn find_tainted_ident(
+    arg: &[Token],
+    tainted: &HashMap<String, (usize, String)>,
+) -> Option<(String, String)> {
+    arg.iter().find_map(|t| match &t.kind {
+        TokenKind::Ident(s) => tainted.get(s).map(|(_, src)| (s.clone(), src.clone())),
+        _ => None,
     })
 }
 

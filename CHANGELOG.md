@@ -1,5 +1,13 @@
 # Changelog
 
+## [9.1.0] - 2026-12-27
+### Added (`prism-c-audit` Intra-Procedural Taint & Control-Flow Awareness)
+- **Rule 10: `PRISM-C-TAINT-SINK`**: intra-procedural taint tracking from untrusted sources (`copy_from_user`, `getenv`, `fgets`, `read`, `recv`) with assignment propagation to sensitive sinks (`malloc`/`kmalloc`/`kzalloc`/`vmalloc`/`realloc` size arg, `memcpy`/`memmove` length arg).
+- **Control-flow error-path awareness**: tracks `return`/`goto` inside blocks so block-local `freed` state clears on closing `}`, eliminating false-positive UAF findings on early-return error paths (e.g. `zlib/gzlib.c`).
+- **Bounds-check overflow-guard recognition**: tracks variables checked via `if (var > ...)` / `if (var < ...)` to suppress false-positive `PRISM-C-ALLOC-OVERFLOW` on already-guarded allocations (e.g. `nex_rt.c`).
+- **Pointer reassignment fix**: clears `freed` state on `var = <expr>`.
+- Expanded `crates/prism-c-audit/tests/cve_pairs.rs` to **13 differential tests** (`taint_from_copy_from_user_and_error_path_free`, `bounds_checked_capacity_suppresses_alloc_overflow`, `reassigned_pointer_is_not_double_free`).
+
 ## [9.0.0] - 2026-12-27
 ### Added (Ecosystem Arsenal ported from user's own tools on D:\)
 - **From `BlackBoxGate`** (`crates/prism-analyzers/src/obfuscation.rs`, 14th analyzer `prism.obfuscation`): Trojan-Source Bidi control detector, zero-width Unicode detector, zero-dep Base64 decoder scanning for hidden prompt-injection/secrets.
