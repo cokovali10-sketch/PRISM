@@ -188,6 +188,67 @@ pub fn builtin_corpus() -> Vec<CorpusCase> {
             content: "# avoid eval() on untrusted input\n",
             expected_rule: None,
         },
+        // Expanded realistic cases (v6.1.0)
+        CorpusCase {
+            name: "gha_unpinned_action",
+            path: ".github/workflows/build.yml",
+            content: "steps:\n  - uses: actions/checkout@main\n",
+            expected_rule: Some("PRISM-GHA-UNPINNED"),
+        },
+        CorpusCase {
+            name: "gha_pinned_sha_action",
+            path: ".github/workflows/build.yml",
+            content: "steps:\n  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "tf_unencrypted_storage",
+            path: "infra/db.tf",
+            content: "resource \"aws_db_instance\" \"x\" {\n  encrypted = false\n}\n",
+            expected_rule: Some("PRISM-TF-UNENC"),
+        },
+        CorpusCase {
+            name: "tf_encrypted_private",
+            path: "infra/db.tf",
+            content: "resource \"aws_db_instance\" \"x\" {\n  encrypted = true\n  publicly_accessible = false\n}\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "redis_plaintext_remote",
+            path: "prod.env",
+            content: "REDIS_URL=redis://cache.internal.example:6379/0\n",
+            expected_rule: Some("PRISM-DB-REDIS-PLAIN"),
+        },
+        CorpusCase {
+            name: "redis_tls_remote",
+            path: "prod.env",
+            content: "REDIS_URL=rediss://cache.internal.example:6379/0\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "k8s_non_root_hardened",
+            path: "deploy/app.yaml",
+            content: "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: app:1.2.3\n      securityContext:\n        privileged: false\n        runAsUser: 1000\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "go_clean_http_handler",
+            path: "handler.go",
+            content: "package main\nfunc Health() string { return \"ok\" }\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "rust_clean_struct",
+            path: "model.rs",
+            content: "pub struct Item { pub id: u64 }\n",
+            expected_rule: None,
+        },
+        CorpusCase {
+            name: "sql_parameterized_query",
+            path: "repo.py",
+            content: "cur.execute(\"SELECT id FROM users WHERE email = ?\", (email,))\n",
+            expected_rule: None,
+        },
     ]
 }
 

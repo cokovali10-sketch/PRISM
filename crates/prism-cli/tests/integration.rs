@@ -120,5 +120,68 @@ fn mcp_stdio_handles_health_check_and_tools_list() {
     assert!(stdout.contains("prism_antivirus_scan"));
     assert!(stdout.contains("prism_storage_scan"));
     assert!(stdout.contains("prism_recommend"));
+    assert!(stdout.contains("prism_root_causes"));
+    assert!(stdout.contains("prism_architecture"));
+    assert!(stdout.contains("prism_score_explain"));
     assert!(stdout.contains("healthy"));
+}
+
+#[test]
+fn mcp_stdio_validates_all_17_tools_and_parse_errors() {
+    let mut child = Command::new(prism_bin())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":\"init-1\",\"method\":\"initialize\"}}"
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}}"
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}"
+        )
+        .unwrap();
+        writeln!(stdin, "{{\"jsonrpc\":\"2.0\",\"id\":\"rc-1\",\"method\":\"tools/call\",\"params\":{{\"name\":\"prism_root_causes\",\"arguments\":{{\"path\":\".\"}}}}}}").unwrap();
+        writeln!(stdin, "{{invalid json").unwrap();
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let expected = [
+        "prism_scan",
+        "prism_entropy",
+        "prism_graph",
+        "prism_sca",
+        "prism_logs",
+        "prism_db",
+        "prism_antivirus_scan",
+        "prism_storage_scan",
+        "prism_recommend",
+        "prism_root_causes",
+        "prism_architecture",
+        "prism_score_explain",
+        "prism_health_check",
+        "prism_system",
+        "prism_list_analyzers",
+        "prism_self_audit",
+        "prism_status",
+    ];
+    for t in expected {
+        assert!(stdout.contains(t), "missing MCP tool: {}", t);
+    }
+    assert!(stdout.contains("\"id\":\"init-1\""));
+    assert!(stdout.contains("\"id\":\"rc-1\""));
+    assert!(stdout.contains("-32700"));
 }

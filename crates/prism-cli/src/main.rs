@@ -3,7 +3,7 @@
 mod json;
 
 use prism_analyzers::db::inspect_sqlite_file;
-use prism_analyzers::eval::evaluate_builtin_corpus;
+use prism_analyzers::eval::{evaluate_builtin_corpus, evaluate_per_rule};
 use prism_analyzers::logs::analyze_log_file;
 use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfiles};
 use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
@@ -615,7 +615,19 @@ fn cmd_correlate(args: &[String]) -> ExitCode {
 
 fn cmd_accuracy(args: &[String]) -> ExitCode {
     let (cm, mismatches) = evaluate_builtin_corpus();
-    if args.iter().any(|a| a == "--json") {
+    if args.iter().any(|a| a == "--per-rule") {
+        let map = evaluate_per_rule();
+        let items: Vec<String> = map
+            .iter()
+            .map(|(rule, m)| format!("\"{}\":{}", json_escape(rule), m.to_json()))
+            .collect();
+        println!(
+            "{{\"overall\":{},\"per_rule\":{{{}}},\"mismatches\":{}}}",
+            cm.to_json(),
+            items.join(","),
+            mismatches.len()
+        );
+    } else if args.iter().any(|a| a == "--json") {
         println!(
             "{{\"metrics\":{},\"mismatches\":{}}}",
             cm.to_json(),
