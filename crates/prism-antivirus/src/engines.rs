@@ -85,6 +85,95 @@ pub fn detect_external_engines() -> Vec<EngineStatus> {
     out
 }
 
+/// Result of an explicit opt-in external engine execution (never uses a shell).
+#[derive(Debug, Clone)]
+pub struct ExternalScanResult {
+    pub engine: &'static str,
+    pub state: EngineExecState,
+    pub exit_code: Option<i32>,
+    pub output_excerpt: String,
+    pub duration_ms: u128,
+}
+
+/// Safely execute `clamscan` or `yara` against `target` without shell interpolation.
+/// Only runs when explicitly opted in by the caller.
+pub fn run_external_engine(
+    engine: &str,
+    target: &Path,
+    yara_rules: Option<&Path>,
+) -> ExternalScanResult {
+    let start = std::time::Instant::now();
+    let mut cmd = match engine.to_ascii_lowercase().as_str() {
+        "clamav" | "clamscan" => {
+            let mut c = Command::new("clamscan");
+            c.args(["--no-summary", "--stdout"]).arg(target);
+            c
+        }
+        "yara" => {
+            let Some(rules) = yara_rules else {
+                return ExternalScanResult {
+                    engine: "YARA",
+                    state: EngineExecState::ExecutionFailed,
+                    exit_code: None,
+                    output_excerpt: "YARA execution requires a rules file path".to_string(),
+                    duration_ms: 0,
+                };
+            };
+            let mut c = Command::new("yara");
+            c.arg(rules).arg(target);
+            c
+        }
+        _ => {
+            return ExternalScanResult {
+                engine: "unknown",
+                state: EngineExecState::Unknown,
+                exit_code: None,
+                output_excerpt: "Unsupported external engine requested".to_string(),
+                duration_ms: 0,
+            };
+        }
+    };
+
+    let name = if engine.to_ascii_lowercase().starts_with("yara") {
+        "YARA"
+    } else {
+        "ClamAV"
+    };
+
+    match cmd.output() {
+        Ok(out) => {
+            let code = out.status.code();
+            let combined = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let excerpt: String = combined.trim().chars().take(1024).collect();
+            let state = match (name, code) {
+                ("ClamAV", Some(0)) => EngineExecState::NoDetection,
+                ("ClamAV", Some(1)) => EngineExecState::DetectionFound,
+                ("YARA", Some(0)) if !excerpt.is_empty() => EngineExecState::DetectionFound,
+                ("YARA", Some(0)) => EngineExecState::NoDetection,
+                _ => EngineExecState::ExecutionFailed,
+            };
+            ExternalScanResult {
+                engine: name,
+                state,
+                exit_code: code,
+                output_excerpt: excerpt,
+                duration_ms: start.elapsed().as_millis(),
+            }
+        }
+        Err(e) => ExternalScanResult {
+            engine: name,
+            state: EngineExecState::ExecutionFailed,
+            exit_code: None,
+            output_excerpt: format!("engine unavailable: {}", e),
+            duration_ms: start.elapsed().as_millis(),
+        },
+    }
+}
+
 fn probe(name: &'static str, bin: &'static str, args: &[&str]) -> EngineStatus {
     match Command::new(bin).args(args).output() {
         Ok(out) if out.status.success() => {
@@ -123,5 +212,7 @@ mod tests {
         let engines = detect_external_engines();
         assert_eq!(engines.len(), 3);
         assert!(engines[0].to_json().contains("ClamAV"));
+        let res = run_external_engine("yara", Path::new("."), None);
+        assert_eq!(res.state, EngineExecState::ExecutionFailed);
     }
 }

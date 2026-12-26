@@ -443,5 +443,26 @@ mod tests {
         assert!(r.to_json().contains("PRISM-SEC-001"));
         assert!(r.to_sarif("0.1.0").contains("2.1.0"));
         assert!(r.to_markdown().contains("Grade B"));
+        assert!(r.explain_scores().contains("security_score"));
+    }
+
+    #[test]
+    fn scoring_calibration_isolates_security_and_quality() {
+        let q = Finding {
+            fingerprint: fingerprint("PRISM-QUAL-TODO", "a.py", 2, "TODO"),
+            rule_id: "PRISM-QUAL-TODO".to_string(),
+            category: Category::Quality,
+            severity: Severity::Low,
+            confidence: Confidence::High,
+            title: "Debt".to_string(),
+            file: "a.py".to_string(),
+            line: 2,
+            evidence: "TODO".to_string(),
+            remediation: "Clean up".to_string(),
+        };
+        let rep = ScanReport::build(".".into(), "full".into(), 1, 1, vec![q]);
+        assert_eq!(rep.summary.security_score, 100);
+        assert_eq!(rep.summary.quality_score, 99);
+        assert_eq!(rep.summary.score, 99);
     }
 }

@@ -8,6 +8,52 @@ use prism_core::metrics::ConfusionMatrix;
 use prism_core::Category;
 use std::collections::HashSet;
 
+/// Classification of a labeled corpus fixture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseKind {
+    Vulnerable,
+    Clean,
+    FalsePositiveTrap,
+    Regression,
+    EdgeCase,
+}
+
+/// Per-rule evaluation breakdown for the built-in corpus.
+pub fn evaluate_per_rule() -> std::collections::BTreeMap<String, ConfusionMatrix> {
+    let all_cats: HashSet<Category> = [
+        Category::Secrets,
+        Category::Sast,
+        Category::Config,
+        Category::Privacy,
+        Category::Quality,
+        Category::AiSafety,
+    ]
+    .into_iter()
+    .collect();
+    let mut map: std::collections::BTreeMap<String, ConfusionMatrix> =
+        std::collections::BTreeMap::new();
+    for case in builtin_corpus() {
+        let findings = analyze_file(case.path, case.content, &all_cats);
+        let ids: HashSet<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
+        if let Some(expected) = case.expected_rule {
+            let entry = map.entry(expected.to_string()).or_default();
+            if ids.contains(expected) {
+                entry.tp += 1;
+            } else {
+                entry.fn_ += 1;
+            }
+            for extra in ids.iter().filter(|&&id| id != expected) {
+                map.entry((*extra).to_string()).or_default().fp += 1;
+            }
+        } else {
+            for extra in ids {
+                map.entry(extra.to_string()).or_default().fp += 1;
+            }
+        }
+    }
+    map
+}
+
 /// Single labeled benchmark fixture.
 #[derive(Debug, Clone, Copy)]
 pub struct CorpusCase {
@@ -203,5 +249,8 @@ mod tests {
         assert!(cm.tp >= 12);
         assert!(cm.tn >= 8);
         assert!((cm.f1_score() - 1.0).abs() < 1e-9);
+        let per_rule = evaluate_per_rule();
+        assert_eq!(per_rule.get("PRISM-SEC-GH").map(|m| m.tp), Some(1));
+        assert_eq!(per_rule.get("PRISM-K8S-PRIV").map(|m| m.tp), Some(1));
     }
 }
