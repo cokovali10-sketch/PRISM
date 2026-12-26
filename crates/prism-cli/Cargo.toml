@@ -13,5 +13,6 @@ prism-core = { path = "../prism-core" }
 prism-math = { path = "../prism-math" }
 prism-graph = { path = "../prism-graph" }
 prism-analyzers = { path = "../prism-analyzers" }
+prism-antivirus = { path = "../prism-antivirus" }
 prism-engine = { path = "../prism-engine" }
 prism-ui = { path = "../prism-ui" }

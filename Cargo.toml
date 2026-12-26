@@ -5,6 +5,7 @@ members = [
     "crates/prism-math",
     "crates/prism-graph",
     "crates/prism-analyzers",
+    "crates/prism-antivirus",
     "crates/prism-engine",
     "crates/prism-ui",
     "crates/prism-cli",

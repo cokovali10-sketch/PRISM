@@ -11,10 +11,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-antivirus"
+version = "3.0.0"
+dependencies = [
+ "prism-core",
+ "prism-math",
+]
+
+[[package]]
 name = "prism-cli"
 version = "3.0.0"
 dependencies = [
  "prism-analyzers",
+ "prism-antivirus",
  "prism-core",
  "prism-engine",
  "prism-graph",

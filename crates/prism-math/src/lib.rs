@@ -74,6 +74,36 @@ pub fn kl_divergence(p: &[f64], q: &[f64]) -> f64 {
         .sum()
 }
 
+/// Symmetric Jensen-Shannon divergence $D_{JS}(P \parallel Q) \in [0, \ln 2]$.
+pub fn jensen_shannon_divergence(p: &[f64], q: &[f64]) -> f64 {
+    let m: Vec<f64> = p
+        .iter()
+        .zip(q.iter())
+        .map(|(&pi, &qi)| 0.5 * (pi + qi))
+        .collect();
+    0.5 * kl_divergence(p, &m) + 0.5 * kl_divergence(q, &m)
+}
+
+/// Robust Tukey IQR outlier detector returning indices outside `[Q1 - k*IQR, Q3 + k*IQR]`.
+pub fn iqr_outliers(series: &[f64], k: f64) -> Vec<usize> {
+    if series.len() < 4 {
+        return Vec::new();
+    }
+    let mut sorted = series.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = sorted.len();
+    let q1 = sorted[n / 4];
+    let q3 = sorted[(3 * n) / 4];
+    let iqr = q3 - q1;
+    let lo = q1 - k * iqr;
+    let hi = q3 + k * iqr;
+    series
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &x)| if x < lo || x > hi { Some(i) } else { None })
+        .collect()
+}
+
 /// Lightweight uniqueness ratio (unique bytes / 256) as a fast complexity proxy.
 pub fn byte_diversity_ratio(bytes: &[u8]) -> f64 {
     if bytes.is_empty() {
@@ -385,5 +415,14 @@ mod tests {
 
         // Cube: 8 vertices, 12 edges, 6 faces -> chi = 2.
         assert_eq!(euler_characteristic(8, 12, 6), 2);
+
+        let p = byte_distribution(b"aaaaabbbbb");
+        let q = byte_distribution(b"cccccddddd");
+        assert!(jensen_shannon_divergence(&p, &p).abs() < 1e-9);
+        let jsd = jensen_shannon_divergence(&p, &q);
+        assert!(jsd > 0.0 && jsd <= 2.0f64.ln() + 1e-9);
+
+        let out = iqr_outliers(&[10.0, 11.0, 10.5, 11.2, 10.8, 10.1, 10.9, 99.0], 1.5);
+        assert_eq!(out, vec![7]);
     }
 }

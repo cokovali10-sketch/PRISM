@@ -1,0 +1,370 @@
+//! Static, read-only antivirus & binary metadata intelligence for PRISM.
+//!
+//! Capabilities:
+//! - PE32/PE32+, ELF (32/64-bit), and Mach-O (32/64-bit/fat) binary header parsing.
+//! - Lightweight YARA-style literal indicator matching (zero external dependencies).
+//! - Bounded-buffer Shannon entropy & packing anomaly hints via `prism-math`.
+//! - Explicit verdict taxonomy that never equates "no detection" with "guaranteed safe".
+
+use prism_core::json_escape;
+use prism_math::{shannon_entropy, sliding_entropy};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+const MAX_SAMPLE_BYTES: usize = 512 * 1024;
+
+/// Honest static-analysis verdict taxonomy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    ConfirmedDetection,
+    Suspicious,
+    HeuristicDetection,
+    Unknown,
+    CleanAccordingToAvailableEngines,
+}
+
+impl Verdict {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::ConfirmedDetection => "confirmed_detection",
+            Verdict::Suspicious => "suspicious",
+            Verdict::HeuristicDetection => "heuristic_detection",
+            Verdict::Unknown => "unknown",
+            Verdict::CleanAccordingToAvailableEngines => "clean_according_to_available_engines",
+        }
+    }
+}
+
+/// Detected executable binary format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryFormat {
+    Pe,
+    Elf,
+    MachO,
+    Unknown,
+}
+
+impl BinaryFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BinaryFormat::Pe => "pe",
+            BinaryFormat::Elf => "elf",
+            BinaryFormat::MachO => "mach-o",
+            BinaryFormat::Unknown => "unknown",
+        }
+    }
+}
+
+/// Parsed static header summary for PE, ELF, or Mach-O binaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinaryHeader {
+    pub format: BinaryFormat,
+    pub bitness: u8,
+    pub section_count: Option<u16>,
+    pub detail: String,
+}
+
+/// Lightweight YARA-style rule containing literal byte patterns and minimum match threshold.
+#[derive(Debug, Clone)]
+pub struct YaraRule {
+    pub id: &'static str,
+    pub description: &'static str,
+    pub severity: &'static str,
+    pub patterns: &'static [&'static str],
+    pub min_matches: usize,
+}
+
+/// Built-in conservative static indicator rules (testable, zero false-alarm EICAR + script drops).
+pub fn builtin_yara_rules() -> Vec<YaraRule> {
+    vec![
+        YaraRule {
+            id: "AV-EICAR-TEST",
+            description: "Standard EICAR antivirus test string",
+            severity: "confirmed",
+            patterns: &["EICAR-STANDARD-ANTIVIRUS-TEST-FILE"],
+            min_matches: 1,
+        },
+        YaraRule {
+            id: "AV-SUSP-PS-ENC",
+            description: "PowerShell encoded command indicator",
+            severity: "suspicious",
+            patterns: &["powershell", "-encodedcommand"],
+            min_matches: 2,
+        },
+        YaraRule {
+            id: "AV-SUSP-DL-EXEC",
+            description: "Download-and-execute script pattern",
+            severity: "suspicious",
+            patterns: &["curl ", "| sh"],
+            min_matches: 2,
+        },
+    ]
+}
+
+/// Match rules against a byte buffer (case-insensitive ASCII).
+pub fn scan_yara_rules(bytes: &[u8], rules: &[YaraRule]) -> Vec<(&'static str, &'static str, &'static str)> {
+    let lower = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    let mut hits = Vec::new();
+    for r in rules {
+        let count = r
+            .patterns
+            .iter()
+            .filter(|p| lower.contains(&p.to_ascii_lowercase()))
+            .count();
+        if count >= r.min_matches {
+            hits.push((r.id, r.severity, r.description));
+        }
+    }
+    hits
+}
+
+/// Complete static antivirus intelligence report for a single file.
+#[derive(Debug, Clone)]
+pub struct AvReport {
+    pub path: String,
+    pub file_size: u64,
+    pub sample_bytes: usize,
+    pub format: BinaryFormat,
+    pub header_detail: String,
+    pub entropy_bits: f64,
+    pub peak_window_entropy: f64,
+    pub matches: Vec<(String, String, String)>,
+    pub verdict: Verdict,
+    pub notes: Vec<String>,
+}
+
+impl AvReport {
+    pub fn to_json(&self) -> String {
+        let matches_json: Vec<String> = self
+            .matches
+            .iter()
+            .map(|(id, sev, desc)| {
+                format!(
+                    "{{\"rule_id\":\"{}\",\"severity\":\"{}\",\"description\":\"{}\"}}",
+                    json_escape(id),
+                    json_escape(sev),
+                    json_escape(desc)
+                )
+            })
+            .collect();
+        let notes_json: Vec<String> = self
+            .notes
+            .iter()
+            .map(|n| format!("\"{}\"", json_escape(n)))
+            .collect();
+        format!(
+            "{{\"path\":\"{}\",\"file_size\":{},\"sample_bytes\":{},\"format\":\"{}\",\"header_detail\":\"{}\",\"entropy_bits\":{:.4},\"peak_window_entropy\":{:.4},\"verdict\":\"{}\",\"matches\":[{}],\"notes\":[{}]}}",
+            json_escape(&self.path),
+            self.file_size,
+            self.sample_bytes,
+            self.format.as_str(),
+            json_escape(&self.header_detail),
+            self.entropy_bits,
+            self.peak_window_entropy,
+            self.verdict.as_str(),
+            matches_json.join(","),
+            notes_json.join(","),
+        )
+    }
+}
+
+/// Parse PE32/PE32+, ELF32/ELF64, or Mach-O binary headers from leading bytes.
+pub fn parse_binary_header(bytes: &[u8]) -> BinaryHeader {
+    if bytes.len() >= 64 && &bytes[0..2] == b"MZ" {
+        let pe_off = u32::from_le_bytes([bytes[60], bytes[61], bytes[62], bytes[63]]) as usize;
+        if pe_off + 24 <= bytes.len() && &bytes[pe_off..pe_off + 4] == b"PE\0\0" {
+            let machine = u16::from_le_bytes([bytes[pe_off + 4], bytes[pe_off + 5]]);
+            let sections = u16::from_le_bytes([bytes[pe_off + 6], bytes[pe_off + 7]]);
+            let opt_magic = if pe_off + 26 <= bytes.len() {
+                u16::from_le_bytes([bytes[pe_off + 24], bytes[pe_off + 25]])
+            } else {
+                0
+            };
+            let bitness = match opt_magic {
+                0x20b => 64,
+                0x10b => 32,
+                _ => 0,
+            };
+            return BinaryHeader {
+                format: BinaryFormat::Pe,
+                bitness,
+                section_count: Some(sections),
+                detail: format!("PE{} machine=0x{:04x} sections={}", bitness, machine, sections),
+            };
+        }
+    }
+
+    if bytes.len() >= 20 && &bytes[0..4] == b"\x7fELF" {
+        let bitness = match bytes[4] {
+            1 => 32,
+            2 => 64,
+            _ => 0,
+        };
+        let endian = match bytes[5] {
+            1 => "LE",
+            2 => "BE",
+            _ => "?",
+        };
+        return BinaryHeader {
+            format: BinaryFormat::Elf,
+            bitness,
+            section_count: None,
+            detail: format!("ELF{} {}", bitness, endian),
+        };
+    }
+
+    if bytes.len() >= 4 {
+        let magic = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let macho = match magic {
+            0xfeed_face | 0xcefa_edfe => Some((32, "Mach-O 32-bit")),
+            0xfeed_facf | 0xcffa_edfe => Some((64, "Mach-O 64-bit")),
+            0xcafe_babe | 0xbeba_feca => Some((0, "Mach-O Fat/Universal")),
+            _ => None,
+        };
+        if let Some((bits, desc)) = macho {
+            return BinaryHeader {
+                format: BinaryFormat::MachO,
+                bitness: bits,
+                section_count: None,
+                detail: desc.to_string(),
+            };
+        }
+    }
+
+    BinaryHeader {
+        format: BinaryFormat::Unknown,
+        bitness: 0,
+        section_count: None,
+        detail: "Non-executable or unrecognized format".to_string(),
+    }
+}
+
+/// Inspect a file on disk using a bounded read (never executes the file).
+pub fn scan_file_static(path: &Path) -> Result<AvReport, String> {
+    let mut f = File::open(path).map_err(|e| format!("failed to open {}: {}", path.display(), e))?;
+    let file_size = f
+        .metadata()
+        .map_err(|e| format!("failed to stat {}: {}", path.display(), e))?
+        .len();
+    let mut sample = Vec::new();
+    let mut reader = (&mut f).take(MAX_SAMPLE_BYTES as u64);
+    reader
+        .read_to_end(&mut sample)
+        .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
+
+    Ok(analyze_bytes(&path.display().to_string(), file_size, &sample))
+}
+
+/// Perform static AV analysis on an in-memory byte slice.
+pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
+    let header = parse_binary_header(sample);
+    let entropy_bits = shannon_entropy(sample);
+    let peak_window_entropy = sliding_entropy(sample, 256, 256)
+        .iter()
+        .map(|&(_, h)| h)
+        .fold(0.0f64, f64::max);
+
+    let rules = builtin_yara_rules();
+    let rule_hits = scan_yara_rules(sample, &rules);
+    let mut matches = Vec::new();
+    let mut notes = Vec::new();
+    let mut verdict = Verdict::CleanAccordingToAvailableEngines;
+
+    for (id, sev, desc) in rule_hits {
+        matches.push((id.to_string(), sev.to_string(), desc.to_string()));
+        if sev == "confirmed" {
+            verdict = Verdict::ConfirmedDetection;
+        } else if verdict != Verdict::ConfirmedDetection {
+            verdict = Verdict::Suspicious;
+        }
+    }
+
+    if header.format != BinaryFormat::Unknown && peak_window_entropy >= 7.35 {
+        notes.push(format!(
+            "High peak window entropy ({:.2} bits/byte) in executable; possibly packed/encrypted/compressed.",
+            peak_window_entropy
+        ));
+        if matches.is_empty() {
+            verdict = Verdict::HeuristicDetection;
+        }
+    }
+
+    if sample.is_empty() {
+        verdict = Verdict::Unknown;
+        notes.push("Empty file — insufficient data for classification.".to_string());
+    }
+
+    if matches.is_empty() && verdict == Verdict::CleanAccordingToAvailableEngines {
+        notes.push("No static indicator matched; absence of detection does not guarantee safety.".to_string());
+    }
+
+    AvReport {
+        path: label.to_string(),
+        file_size,
+        sample_bytes: sample.len(),
+        format: header.format,
+        header_detail: header.detail,
+        entropy_bits,
+        peak_window_entropy,
+        matches,
+        verdict,
+        notes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pe_elf_and_macho_headers() {
+        let mut pe = vec![0u8; 128];
+        pe[0..2].copy_from_slice(b"MZ");
+        pe[60..64].copy_from_slice(&64u32.to_le_bytes());
+        pe[64..68].copy_from_slice(b"PE\0\0");
+        pe[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
+        pe[70..72].copy_from_slice(&5u16.to_le_bytes());
+        pe[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+        let h_pe = parse_binary_header(&pe);
+        assert_eq!(h_pe.format, BinaryFormat::Pe);
+        assert_eq!(h_pe.bitness, 64);
+        assert_eq!(h_pe.section_count, Some(5));
+
+        let mut elf = vec![0u8; 32];
+        elf[0..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        let h_elf = parse_binary_header(&elf);
+        assert_eq!(h_elf.format, BinaryFormat::Elf);
+        assert_eq!(h_elf.bitness, 64);
+
+        let macho = [0xcf, 0xfa, 0xed, 0xfe, 0x00, 0x00, 0x00, 0x00];
+        let h_macho = parse_binary_header(&macho);
+        assert_eq!(h_macho.format, BinaryFormat::MachO);
+        assert_eq!(h_macho.bitness, 64);
+    }
+
+    #[test]
+    fn detects_eicar_and_suspicious_script_with_honest_clean_verdict() {
+        let eicar = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+        let r1 = analyze_bytes("eicar.com", eicar.len() as u64, eicar);
+        assert_eq!(r1.verdict, Verdict::ConfirmedDetection);
+        assert!(r1.to_json().contains("AV-EICAR-TEST"));
+
+        let ps = b"powershell.exe -EncodedCommand SQBFAFgA";
+        let r2 = analyze_bytes("drop.ps1", ps.len() as u64, ps);
+        assert_eq!(r2.verdict, Verdict::Suspicious);
+
+        let benign = b"hello world\n";
+        let r3 = analyze_bytes("readme.txt", benign.len() as u64, benign);
+        assert_eq!(r3.verdict, Verdict::CleanAccordingToAvailableEngines);
+        assert!(r3.notes[0].contains("does not guarantee safety"));
+    }
+
+    #[test]
+    fn handles_empty_input_as_unknown() {
+        let r = analyze_bytes("empty.bin", 0, &[]);
+        assert_eq!(r.verdict, Verdict::Unknown);
+    }
+}

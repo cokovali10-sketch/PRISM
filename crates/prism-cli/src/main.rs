@@ -4,7 +4,10 @@ use prism_analyzers::db::inspect_sqlite_file;
 use prism_analyzers::logs::analyze_log_file;
 use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfiles};
 use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
+use prism_antivirus::scan_file_static;
 use prism_core::{json_escape, Category};
+use prism_engine::intelligence::correlate_findings;
+use prism_engine::storage::analyze_storage;
 use prism_engine::system::collect_system_info;
 use prism_engine::{save_baseline, scan_target, scan_target_with_options, PrismConfig, ScanOptions};
 use prism_graph::analyze_dependency_graph;
@@ -40,6 +43,10 @@ fn main() -> ExitCode {
         "sca" => cmd_sca(&args[1..]),
         "logs" => cmd_logs(&args[1..]),
         "db" => cmd_db(&args[1..]),
+        "av" => cmd_av(&args[1..]),
+        "storage" => cmd_storage(&args[1..]),
+        "correlate" => cmd_correlate(&args[1..]),
+        "doctor" => cmd_doctor(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
         "system" => cmd_system(&args[1..]),
         "analyzers" => cmd_analyzers(&args[1..]),
@@ -67,6 +74,10 @@ USAGE:\n\
     prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
     prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
+    prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
+    prism storage [path] [--json]                         Read-only cache, temp, large & duplicate analysis\n\
+    prism correlate [path] [--json]                       Cross-analyzer dedup + PageRank risk ranking\n\
+    prism doctor [--json]                                 PRISM self-diagnostics & runtime integrity check\n\
     prism bench [path]                                    Reproducible latency benchmark (scan/graph/sca)\n\
     prism system [--json]                                 Read-only host diagnostics (no secret values)\n\
     prism analyzers [--json]                              List registered PRISM analyzers\n\
@@ -427,6 +438,170 @@ fn cmd_db(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_av(args: &[String]) -> ExitCode {
+    let Some(file_arg) = args.first().filter(|s| !s.starts_with("--")) else {
+        eprintln!("Usage: prism av <file> [--json]");
+        return ExitCode::from(2);
+    };
+    let rep = match scan_file_static(Path::new(file_arg)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        println!(
+            "PRISM Static AV Intelligence: {}\n\
+             - format   : {} ({})\n\
+             - size     : {} bytes (sampled {} bytes)\n\
+             - entropy  : {:.4} bits/byte (peak window {:.4})\n\
+             - verdict  : {}\n\
+             - matches  : {}",
+            rep.path,
+            rep.format.as_str(),
+            rep.header_detail,
+            rep.file_size,
+            rep.sample_bytes,
+            rep.entropy_bits,
+            rep.peak_window_entropy,
+            rep.verdict.as_str(),
+            rep.matches.len()
+        );
+        for (id, sev, desc) in &rep.matches {
+            println!("  [{}] {} — {}", sev.to_uppercase(), id, desc);
+        }
+        for n in &rep.notes {
+            println!("  note: {}", n);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_storage(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let rep = analyze_storage(Path::new(target));
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        println!(
+            "PRISM Storage Intelligence (read-only): {}\n\
+             - files_inspected : {} ({} bytes)\n\
+             - cache_bytes     : {}\n\
+             - temp_bytes      : {}\n\
+             - log_bytes       : {}\n\
+             - duplicates      : {} group(s), {} reclaimable bytes",
+            target,
+            rep.files_inspected,
+            rep.total_bytes,
+            rep.cache_bytes,
+            rep.temp_bytes,
+            rep.log_bytes,
+            rep.duplicate_groups,
+            rep.duplicate_wasted_bytes
+        );
+        for item in rep.items.iter().take(10) {
+            println!("  [{}] {:>10} B  {} ({})", item.risk.as_str().to_uppercase(), item.bytes, item.path, item.kind);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_correlate(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let p = Path::new(target);
+    let scan = match scan_target(p, "full", None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let graph = analyze_dependency_graph(p);
+    let intel = correlate_findings(&scan, &graph.top_nodes);
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", intel.to_json());
+    } else {
+        println!(
+            "PRISM Cross-Analyzer Intelligence: {}\n\
+             - raw_findings       : {}\n\
+             - unique_findings    : {} ({} duplicate(s) removed)",
+            target, intel.raw_findings, intel.unique_findings, intel.duplicates_removed
+        );
+        for r in intel.prioritized.iter().take(10) {
+            println!(
+                "  [{:.1}] {} ({}) {}:{} — {} [PR={:.1}%]",
+                r.composite_score,
+                r.severity.as_str().to_uppercase(),
+                r.evidence_kind,
+                r.file,
+                r.rule_id,
+                r.title,
+                r.pagerank_pct
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn doctor_json() -> String {
+    let sys = collect_system_info();
+    let analyzer_count = builtin_analyzers().len();
+    let math_ok = (shannon_entropy(b"ab") - 1.0).abs() < 1e-9;
+    let mcp_ok = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+        .map(|s| s.contains("prism_health_check"))
+        .unwrap_or(false);
+    let cfg_path = Path::new("prism.toml").exists();
+    let overall = if math_ok && mcp_ok && analyzer_count > 0 {
+        "healthy"
+    } else {
+        "degraded"
+    };
+    format!(
+        "{{\"status\":\"{}\",\"version\":\"{}\",\"analyzers\":{},\"math_self_test\":{},\"mcp_self_test\":{},\"prism_toml_present\":{},\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"git_available\":{}}}",
+        overall, VERSION, analyzer_count, math_ok, mcp_ok, cfg_path, sys.os, sys.arch, sys.cpus, sys.git_available
+    )
+}
+
+fn cmd_doctor(args: &[String]) -> ExitCode {
+    let j = doctor_json();
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", j);
+    } else {
+        let sys = collect_system_info();
+        let math_ok = (shannon_entropy(b"ab") - 1.0).abs() < 1e-9;
+        let mcp_ok = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+            .map(|s| s.contains("prism_health_check"))
+            .unwrap_or(false);
+        println!(
+            "PRISM Doctor (v{}):\n\
+             - [PASS] Analyzers registered : {}\n\
+             - [{}] Math engine self-test\n\
+             - [{}] MCP JSON-RPC self-test (14 tools)\n\
+             - [INFO] Host: {}/{} ({} CPUs, git={})",
+            VERSION,
+            builtin_analyzers().len(),
+            if math_ok { "PASS" } else { "FAIL" },
+            if mcp_ok { "PASS" } else { "FAIL" },
+            sys.os,
+            sys.arch,
+            sys.cpus,
+            sys.git_available
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_bench(args: &[String]) -> ExitCode {
     let target = args
         .first()
@@ -526,6 +701,10 @@ fn mcp_handle_line(line: &str) -> Option<String> {
             + "{\"name\":\"prism_sca\",\"description\":\"Parse lockfiles into dependency inventory or CycloneDX 1.5 SBOM JSON.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}}}},"
             + "{\"name\":\"prism_logs\",\"description\":\"Analyze a log file with FFT, Z-score, CUSUM, and Shannon entropy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
             + "{\"name\":\"prism_db\",\"description\":\"Read-only SQLite 3 header and consistency diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+            + "{\"name\":\"prism_antivirus_scan\",\"description\":\"Static read-only PE/ELF/Mach-O, YARA literal, and entropy analysis for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},"
+            + "{\"name\":\"prism_storage_scan\",\"description\":\"Read-only cache, temp, large file, and duplicate content analysis.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+            + "{\"name\":\"prism_recommend\",\"description\":\"Cross-analyzer deduplication and PageRank-weighted risk prioritization.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},"
+            + "{\"name\":\"prism_health_check\",\"description\":\"Run PRISM doctor self-diagnostics.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
             + "{\"name\":\"prism_system\",\"description\":\"Return read-only host OS/arch/CPU/env-key safety summary (no secret values).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
             + "{\"name\":\"prism_list_analyzers\",\"description\":\"List all registered PRISM analyzers and metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
             + "{\"name\":\"prism_self_audit\",\"description\":\"Run PRISM full audit on the current working directory.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
@@ -697,6 +876,32 @@ fn mcp_dispatch_tool(id: &str, line: &str) -> String {
                 Err(e) => mcp_err(id, -32000, &e),
             }
         }
+        "prism_antivirus_scan" => {
+            let Some(path) = extract_str(line, "path") else {
+                return mcp_err(id, -32602, "Missing required parameter: path");
+            };
+            match scan_file_static(Path::new(&path)) {
+                Ok(rep) => mcp_text_ok(id, &rep.to_json()),
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_storage_scan" => {
+            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
+            mcp_text_ok(id, &analyze_storage(Path::new(&path)).to_json())
+        }
+        "prism_recommend" => {
+            let path = extract_str(line, "path").unwrap_or_else(|| ".".to_string());
+            let p = Path::new(&path);
+            match scan_target(p, "full", None) {
+                Ok(scan) => {
+                    let graph = analyze_dependency_graph(p);
+                    let intel = correlate_findings(&scan, &graph.top_nodes);
+                    mcp_text_ok(id, &intel.to_json())
+                }
+                Err(e) => mcp_err(id, -32000, &e),
+            }
+        }
+        "prism_health_check" => mcp_text_ok(id, &doctor_json()),
         "prism_system" => mcp_text_ok(id, &collect_system_info().to_json()),
         "prism_list_analyzers" => mcp_text_ok(id, &analyzers_to_json()),
         "prism_status" => {

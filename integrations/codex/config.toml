@@ -1,0 +1,3 @@
+[mcp_servers.prism]
+command = "prism"
+args = ["mcp"]

@@ -1,5 +1,7 @@
 //! Core finding model, health scoring, baseline/diff helpers, and JSON/SARIF/Markdown exporters.
 
+pub mod metrics;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Risk severity level of a finding.
