@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "prism-analyzers"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-core",
  "prism-math",
@@ -12,7 +12,7 @@ dependencies = [
 
 [[package]]
 name = "prism-antivirus"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-core",
  "prism-math",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "prism-cli"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-analyzers",
  "prism-antivirus",
@@ -33,11 +33,11 @@ dependencies = [
 
 [[package]]
 name = "prism-core"
-version = "4.0.0"
+version = "5.0.0"
 
 [[package]]
 name = "prism-engine"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-analyzers",
  "prism-core",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "prism-graph"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-core",
  "prism-math",
@@ -53,11 +53,11 @@ dependencies = [
 
 [[package]]
 name = "prism-math"
-version = "4.0.0"
+version = "5.0.0"
 
 [[package]]
 name = "prism-ui"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "prism-analyzers",
  "prism-core",

@@ -6,6 +6,8 @@
 //! - Bounded-buffer Shannon entropy & packing anomaly hints via `prism-math`.
 //! - Explicit verdict taxonomy that never equates "no detection" with "guaranteed safe".
 
+pub mod engines;
+
 use prism_core::json_escape;
 use prism_math::{shannon_entropy, sliding_entropy};
 use std::fs::File;

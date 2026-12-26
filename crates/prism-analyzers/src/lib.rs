@@ -3,6 +3,7 @@
 pub mod aho_corasick;
 pub mod db;
 pub mod db_adapters;
+pub mod eval;
 pub mod iac;
 pub mod logs;
 pub mod sca;

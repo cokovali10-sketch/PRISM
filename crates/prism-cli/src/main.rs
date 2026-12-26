@@ -1,9 +1,11 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
 use prism_analyzers::db::inspect_sqlite_file;
+use prism_analyzers::eval::evaluate_builtin_corpus;
 use prism_analyzers::logs::analyze_log_file;
 use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfiles};
 use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
+use prism_antivirus::engines::detect_external_engines;
 use prism_antivirus::scan_file_static;
 use prism_core::{json_escape, Category};
 use prism_engine::intelligence::correlate_findings;
@@ -48,6 +50,7 @@ fn main() -> ExitCode {
         "av" => cmd_av(&args[1..]),
         "storage" => cmd_storage(&args[1..]),
         "correlate" => cmd_correlate(&args[1..]),
+        "accuracy" => cmd_accuracy(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
         "system" => cmd_system(&args[1..]),
@@ -79,6 +82,7 @@ USAGE:\n\
     prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
     prism storage [path] [--json]                         Read-only cache, temp, large & duplicate analysis\n\
     prism correlate [path] [--json]                       Cross-analyzer dedup + PageRank risk ranking\n\
+    prism accuracy [--json]                               Evaluate analyzers on labeled corpus (P/R/F1/FPR/FNR)\n\
     prism doctor [--json]                                 PRISM self-diagnostics & runtime integrity check\n\
     prism bench [path]                                    Reproducible latency benchmark (scan/graph/sca)\n\
     prism system [--json]                                 Read-only host diagnostics (no secret values)\n\
@@ -136,10 +140,14 @@ fn cmd_scan(args: &[String]) -> ExitCode {
         "md" | "markdown" => print!("{}", report.to_markdown()),
         _ => {
             println!(
-                "PRISM v{} | target={} | preset={} | score={}/100 ({}) | files={} | findings={} | {}ms",
+                "PRISM v{} | target={} | preset={} | security={}/100 ({}) | quality={}/100 ({}) | combined={}/100 ({}) | files={} | findings={} | {}ms",
                 VERSION,
                 report.target,
                 report.preset,
+                report.summary.security_score,
+                report.summary.security_grade,
+                report.summary.quality_score,
+                report.summary.quality_grade,
                 report.summary.score,
                 report.summary.grade,
                 report.summary.files_scanned,
@@ -556,6 +564,42 @@ fn cmd_correlate(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_accuracy(args: &[String]) -> ExitCode {
+    let (cm, mismatches) = evaluate_builtin_corpus();
+    if args.iter().any(|a| a == "--json") {
+        println!("{{\"metrics\":{},\"mismatches\":{}}}", cm.to_json(), mismatches.len());
+    } else {
+        println!(
+            "PRISM Analyzer Accuracy (labeled inline corpus, {} cases):\n\
+             - TP={} FP={} TN={} FN={}\n\
+             - Precision : {:.2}%\n\
+             - Recall    : {:.2}%\n\
+             - F1-score  : {:.4}\n\
+             - FPR       : {:.2}%\n\
+             - FNR       : {:.2}%\n\
+             - note      : Measures built-in synthetic fixtures only (not real-world zero-day coverage).",
+            cm.tp + cm.fp + cm.tn + cm.fn_,
+            cm.tp,
+            cm.fp,
+            cm.tn,
+            cm.fn_,
+            cm.precision() * 100.0,
+            cm.recall() * 100.0,
+            cm.f1_score(),
+            cm.false_positive_rate() * 100.0,
+            cm.false_negative_rate() * 100.0,
+        );
+        for m in &mismatches {
+            println!("  [MISMATCH] {}", m);
+        }
+    }
+    if mismatches.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn doctor_json() -> String {
     let sys = collect_system_info();
     let analyzer_count = builtin_analyzers().len();
@@ -585,6 +629,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         let mcp_ok = mcp_handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
             .map(|s| s.contains("prism_health_check"))
             .unwrap_or(false);
+        let engines = detect_external_engines();
         println!(
             "PRISM Doctor (v{}):\n\
              - [PASS] Analyzers registered : {}\n\
@@ -600,6 +645,9 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
             sys.cpus,
             sys.git_available
         );
+        for e in engines {
+            println!("  - External AV [{}]: {} ({})", if e.available { "FOUND" } else { "MISS" }, e.name, e.version_hint);
+        }
     }
     ExitCode::SUCCESS
 }

@@ -152,7 +152,7 @@ pub struct Finding {
     pub remediation: String,
 }
 
-/// Summary counts and project health score.
+/// Summary counts and project health scores (combined, security, and quality).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanSummary {
     pub files_scanned: usize,
@@ -164,6 +164,10 @@ pub struct ScanSummary {
     pub info: usize,
     pub score: u8,
     pub grade: char,
+    pub security_score: u8,
+    pub security_grade: char,
+    pub quality_score: u8,
+    pub quality_grade: char,
 }
 
 /// Complete scan report.
@@ -185,6 +189,8 @@ impl ScanReport {
             ..ScanSummary::default()
         };
         let mut penalty = 0u32;
+        let mut sec_penalty = 0u32;
+        let mut qual_penalty = 0u32;
         for f in &findings {
             match f.severity {
                 Severity::Critical => s.critical += 1,
@@ -193,17 +199,30 @@ impl ScanReport {
                 Severity::Low => s.low += 1,
                 Severity::Info => s.info += 1,
             }
-            penalty = penalty.saturating_add(f.severity.penalty());
+            let p = f.severity.penalty();
+            penalty = penalty.saturating_add(p);
+            if f.category == Category::Quality {
+                qual_penalty = qual_penalty.saturating_add(p);
+            } else {
+                sec_penalty = sec_penalty.saturating_add(p);
+            }
         }
-        let score = 100u32.saturating_sub(penalty.min(100)) as u8;
-        s.score = score;
-        s.grade = match score {
+        let grade_for = |sc: u8| match sc {
             90..=100 => 'A',
             75..=89 => 'B',
             60..=74 => 'C',
             40..=59 => 'D',
             _ => 'F',
         };
+        let score = 100u32.saturating_sub(penalty.min(100)) as u8;
+        let sec_score = 100u32.saturating_sub(sec_penalty.min(100)) as u8;
+        let qual_score = 100u32.saturating_sub(qual_penalty.min(100)) as u8;
+        s.score = score;
+        s.grade = grade_for(score);
+        s.security_score = sec_score;
+        s.security_grade = grade_for(sec_score);
+        s.quality_score = qual_score;
+        s.quality_grade = grade_for(qual_score);
         Self {
             target,
             preset,
@@ -235,7 +254,7 @@ impl ScanReport {
             })
             .collect();
         format!(
-            "{{\"target\":\"{}\",\"preset\":\"{}\",\"timestamp_ms\":{},\"duration_ms\":{},\"summary\":{{\"files_scanned\":{},\"total_findings\":{},\"critical\":{},\"high\":{},\"medium\":{},\"low\":{},\"info\":{},\"score\":{},\"grade\":\"{}\"}},\"findings\":[{}]}}",
+            "{{\"target\":\"{}\",\"preset\":\"{}\",\"timestamp_ms\":{},\"duration_ms\":{},\"summary\":{{\"files_scanned\":{},\"total_findings\":{},\"critical\":{},\"high\":{},\"medium\":{},\"low\":{},\"info\":{},\"score\":{},\"grade\":\"{}\",\"security_score\":{},\"security_grade\":\"{}\",\"quality_score\":{},\"quality_grade\":\"{}\"}},\"findings\":[{}]}}",
             json_escape(&self.target),
             json_escape(&self.preset),
             self.timestamp_ms,
@@ -249,6 +268,10 @@ impl ScanReport {
             self.summary.info,
             self.summary.score,
             self.summary.grade,
+            self.summary.security_score,
+            self.summary.security_grade,
+            self.summary.quality_score,
+            self.summary.quality_grade,
             items.join(","),
         )
     }
@@ -371,6 +394,9 @@ mod tests {
         let r = ScanReport::build(".".to_string(), "full".to_string(), 3, 12, vec![f]);
         assert_eq!(r.summary.score, 85);
         assert_eq!(r.summary.grade, 'B');
+        assert_eq!(r.summary.security_score, 85);
+        assert_eq!(r.summary.quality_score, 100);
+        assert!(r.to_json().contains("security_score"));
         assert!(r.to_json().contains("PRISM-SEC-001"));
         assert!(r.to_sarif("0.1.0").contains("2.1.0"));
         assert!(r.to_markdown().contains("Grade B"));
