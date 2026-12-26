@@ -1,0 +1,8 @@
+[package]
+name = "prism-analyzers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prism-core = { path = "../prism-core" }

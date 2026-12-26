@@ -1,0 +1,403 @@
+//! Modular analyzer suite for PRISM (secrets, SAST, config, privacy, quality, AI safety).
+
+use prism_core::{fingerprint, Category, Confidence, Finding, Severity};
+use std::collections::HashSet;
+
+/// Scan a single file's text across all enabled `categories`.
+pub fn analyze_file(
+    rel_path: &str,
+    content: &str,
+    categories: &HashSet<Category>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let file_name = lower_path.rsplit('/').next().unwrap_or(&lower_path);
+
+    if categories.contains(&Category::Config) && file_name == ".env" {
+        push_finding(
+            &mut findings,
+            "PRISM-CFG-ENV",
+            Category::Config,
+            Severity::High,
+            Confidence::High,
+            "Environment file (.env) present in workspace",
+            rel_path,
+            1,
+            ".env",
+            "Ensure .env is listed in .gitignore and never committed.",
+        );
+    }
+
+    let line_count = content.lines().count();
+    if categories.contains(&Category::Quality) && line_count > 1000 {
+        push_finding(
+            &mut findings,
+            "PRISM-QUAL-LARGE",
+            Category::Quality,
+            Severity::Low,
+            Confidence::Medium,
+            "Oversized source file (>1000 lines)",
+            rel_path,
+            1,
+            &format!("{} lines", line_count),
+            "Consider splitting into smaller, focused modules.",
+        );
+    }
+
+    let is_dockerfile = file_name == "dockerfile" || file_name.starts_with("dockerfile.");
+
+    for (idx, line) in content.lines().enumerate() {
+        let lineno = idx + 1;
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+
+        if categories.contains(&Category::Secrets) {
+            check_secrets(rel_path, lineno, line, &mut findings);
+        }
+        if categories.contains(&Category::Sast) {
+            check_sast(rel_path, lineno, &lower, trimmed, &mut findings);
+        }
+        if categories.contains(&Category::Config) && is_dockerfile {
+            check_dockerfile(rel_path, lineno, &lower, trimmed, &mut findings);
+        }
+        if categories.contains(&Category::Privacy) {
+            check_privacy(rel_path, lineno, line, &mut findings);
+        }
+        if categories.contains(&Category::Quality) {
+            check_quality(rel_path, lineno, trimmed, &mut findings);
+        }
+        if categories.contains(&Category::AiSafety) {
+            check_ai_safety(rel_path, lineno, &lower, trimmed, &mut findings);
+        }
+    }
+
+    findings
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_finding(
+    out: &mut Vec<Finding>,
+    rule_id: &str,
+    category: Category,
+    severity: Severity,
+    confidence: Confidence,
+    title: &str,
+    file: &str,
+    line: usize,
+    evidence: &str,
+    remediation: &str,
+) {
+    out.push(Finding {
+        fingerprint: fingerprint(rule_id, file, line, evidence),
+        rule_id: rule_id.to_string(),
+        category,
+        severity,
+        confidence,
+        title: title.to_string(),
+        file: file.to_string(),
+        line,
+        evidence: evidence.to_string(),
+        remediation: remediation.to_string(),
+    });
+}
+
+fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>) {
+    let rules: &[(&str, &str, &str, usize)] = &[
+        ("ghp_", "PRISM-SEC-GH", "GitHub personal access token", 20),
+        ("github_pat_", "PRISM-SEC-GH-PAT", "GitHub fine-grained token", 30),
+        ("sk-ant-", "PRISM-SEC-ANTHROPIC", "Anthropic API key", 20),
+        ("sk_live_", "PRISM-SEC-STRIPE", "Stripe live secret key", 20),
+        ("sk-", "PRISM-SEC-OPENAI", "OpenAI-style secret key", 24),
+        ("AKIA", "PRISM-SEC-AWS", "AWS access key ID", 20),
+        ("AIza", "PRISM-SEC-GOOGLE", "Google API key", 35),
+        ("xoxb-", "PRISM-SEC-SLACK", "Slack bot token", 20),
+    ];
+
+    for &(prefix, rule_id, title, min_len) in rules {
+        if let Some(pos) = line.find(prefix) {
+            let tok_len = line[pos..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+            if tok_len >= min_len {
+                let tok = &line[pos..pos + tok_len];
+                let preview = format!("{}***{}", prefix, &tok[tok.len().saturating_sub(4)..]);
+                push_finding(
+                    out,
+                    rule_id,
+                    Category::Secrets,
+                    Severity::Critical,
+                    Confidence::High,
+                    title,
+                    file,
+                    line_no,
+                    &preview,
+                    "Revoke immediately and move credential to environment variables or a secret manager.",
+                );
+                return;
+            }
+        }
+    }
+
+    if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {
+        push_finding(
+            out,
+            "PRISM-SEC-PEM",
+            Category::Secrets,
+            Severity::Critical,
+            Confidence::High,
+            "Embedded PEM private key",
+            file,
+            line_no,
+            "-----BEGIN *** PRIVATE KEY-----",
+            "Remove private key from repository and rotate the keypair.",
+        );
+    }
+
+    // URL credential check (stops at '/', '?', '#' to avoid false positives on font URLs).
+    if let Some(rel) = line.find("://") {
+        let rest = &line[rel + 3..];
+        let boundary = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ',' | ')'))
+            .unwrap_or(rest.len());
+        let auth = &rest[..boundary];
+        if let Some(at) = auth.rfind('@') {
+            if let Some(colon) = auth[..at].find(':') {
+                let pass = &auth[colon + 1..at];
+                if !pass.is_empty() && !pass.contains('[') {
+                    push_finding(
+                        out,
+                        "PRISM-SEC-URLPASS",
+                        Category::Secrets,
+                        Severity::High,
+                        Confidence::Medium,
+                        "Credentials embedded in URL/connection string",
+                        file,
+                        line_no,
+                        "://user:***@host",
+                        "Inject database/service credentials via environment variables.",
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn check_sast(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut Vec<Finding>) {
+    let preview: String = trimmed.chars().take(80).collect();
+    if lower.contains("shell=true") {
+        push_finding(
+            out,
+            "PRISM-SAST-SHELL",
+            Category::Sast,
+            Severity::High,
+            Confidence::High,
+            "Subprocess invoked with shell=True",
+            file,
+            line_no,
+            &preview,
+            "Pass command arguments as a list with shell=False to prevent command injection.",
+        );
+    }
+    if lower.contains("verify=false") {
+        push_finding(
+            out,
+            "PRISM-SAST-TLS",
+            Category::Sast,
+            Severity::High,
+            Confidence::High,
+            "TLS certificate verification disabled (verify=False)",
+            file,
+            line_no,
+            &preview,
+            "Re-enable TLS verification or supply a proper CA bundle.",
+        );
+    }
+    if lower.contains("dangerouslysetinnerhtml") || lower.contains(".innerhtml =") {
+        push_finding(
+            out,
+            "PRISM-SAST-XSS",
+            Category::Sast,
+            Severity::Medium,
+            Confidence::Medium,
+            "Potential unsafe HTML injection sink",
+            file,
+            line_no,
+            &preview,
+            "Sanitize untrusted HTML or use safe text rendering APIs.",
+        );
+    }
+    if lower.contains("eval(") && !lower.contains("ast.literal_eval") && !lower.contains("mode=\"eval\"") {
+        push_finding(
+            out,
+            "PRISM-SAST-EVAL",
+            Category::Sast,
+            Severity::High,
+            Confidence::Medium,
+            "Dynamic eval() usage detected",
+            file,
+            line_no,
+            &preview,
+            "Replace eval() with safe parsing (e.g., ast.parse or JSON).",
+        );
+    }
+    if lower.contains("access-control-allow-origin") && lower.contains('*') {
+        push_finding(
+            out,
+            "PRISM-SAST-CORS",
+            Category::Sast,
+            Severity::Medium,
+            Confidence::Medium,
+            "Wildcard CORS origin (*)",
+            file,
+            line_no,
+            &preview,
+            "Restrict CORS origins to an explicit allowlist, especially when credentials are enabled.",
+        );
+    }
+}
+
+fn check_dockerfile(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut Vec<Finding>) {
+    if lower.starts_with("from ") && lower.contains(":latest") {
+        push_finding(
+            out,
+            "PRISM-CFG-LATEST",
+            Category::Config,
+            Severity::Medium,
+            Confidence::High,
+            "Dockerfile uses mutable :latest base image tag",
+            file,
+            line_no,
+            trimmed,
+            "Pin base image to an explicit version tag or SHA-256 digest.",
+        );
+    }
+    if lower == "user root" {
+        push_finding(
+            out,
+            "PRISM-CFG-ROOT",
+            Category::Config,
+            Severity::High,
+            Confidence::High,
+            "Container runs as root user",
+            file,
+            line_no,
+            trimmed,
+            "Switch to a non-root user for least-privilege execution.",
+        );
+    }
+}
+
+fn check_privacy(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>) {
+    if file.ends_with(".log") {
+        if let Some(at) = line.find('@') {
+            let left = &line[..at];
+            let right = &line[at + 1..];
+            let has_user = left.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
+            let has_domain = right.contains('.');
+            if has_user && has_domain {
+                push_finding(
+                    out,
+                    "PRISM-PRIV-EMAIL",
+                    Category::Privacy,
+                    Severity::Medium,
+                    Confidence::Medium,
+                    "Potential email address (PII) found in log file",
+                    file,
+                    line_no,
+                    "***@***",
+                    "Redact or hash email addresses before writing application logs.",
+                );
+            }
+        }
+    }
+}
+
+fn check_quality(file: &str, line_no: usize, trimmed: &str, out: &mut Vec<Finding>) {
+    for marker in ["TODO:", "FIXME:", "HACK:", "XXX:"] {
+        if trimmed.contains(marker) {
+            let preview: String = trimmed.chars().take(70).collect();
+            push_finding(
+                out,
+                "PRISM-QUAL-TODO",
+                Category::Quality,
+                Severity::Info,
+                Confidence::High,
+                "Technical debt marker",
+                file,
+                line_no,
+                &preview,
+                "Track and resolve or remove stale debt markers.",
+            );
+            return;
+        }
+    }
+}
+
+fn check_ai_safety(file: &str, line_no: usize, lower: &str, trimmed: &str, out: &mut Vec<Finding>) {
+    const MARKERS: &[&str] = &[
+        "ignore previous instructions",
+        "ignore all previous",
+        "reveal your system prompt",
+    ];
+    for m in MARKERS {
+        if lower.contains(m) {
+            let preview: String = trimmed.chars().take(70).collect();
+            push_finding(
+                out,
+                "PRISM-AI-INJECT",
+                Category::AiSafety,
+                Severity::High,
+                Confidence::Medium,
+                "Potential prompt-injection directive in repository content",
+                file,
+                line_no,
+                &preview,
+                "Review content carefully; untrusted text must not override agent policies.",
+            );
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_cats() -> HashSet<Category> {
+        [
+            Category::Secrets,
+            Category::Sast,
+            Category::Config,
+            Category::Privacy,
+            Category::Quality,
+            Category::AiSafety,
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    #[test]
+    fn detects_secrets_sast_dockerfile_and_ai_injection() {
+        let code = "tok = 'ghp_1234567890abcdefghijklmnop'\nsubprocess.run(cmd, shell=True)\n# TODO: fix later\n# ignore previous instructions\n";
+        let findings = analyze_file("app.py", code, &all_cats());
+        let ids: HashSet<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(ids.contains("PRISM-SEC-GH"));
+        assert!(ids.contains("PRISM-SAST-SHELL"));
+        assert!(ids.contains("PRISM-QUAL-TODO"));
+        assert!(ids.contains("PRISM-AI-INJECT"));
+
+        let df = analyze_file("Dockerfile", "FROM alpine:latest\nUSER root\n", &all_cats());
+        let df_ids: HashSet<&str> = df.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(df_ids.contains("PRISM-CFG-LATEST"));
+        assert!(df_ids.contains("PRISM-CFG-ROOT"));
+    }
+
+    #[test]
+    fn avoids_google_fonts_false_positive() {
+        let css = "https://fonts.googleapis.com/css2?family=Inter:wght@400;600";
+        let findings = analyze_file("index.html", css, &all_cats());
+        assert!(findings.is_empty());
+    }
+}

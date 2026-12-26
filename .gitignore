@@ -1,0 +1,4 @@
+/target
+*.log
+.prism-cache/
+.DS_Store

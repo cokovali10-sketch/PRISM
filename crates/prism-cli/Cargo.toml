@@ -1,0 +1,15 @@
+[package]
+name = "prism-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "prism"
+path = "src/main.rs"
+
+[dependencies]
+prism-core = { path = "../prism-core" }
+prism-analyzers = { path = "../prism-analyzers" }
+prism-engine = { path = "../prism-engine" }
+prism-ui = { path = "../prism-ui" }
