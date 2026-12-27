@@ -86,7 +86,7 @@ fn print_help() {
     println!(
         "PRISM {} — One scanner. Every target. Zero blind spots.\n\n\
 USAGE:\n\
-    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests]\n\
+    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
     prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
     prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
@@ -314,18 +314,53 @@ fn cmd_scan(args: &[String]) -> ExitCode {
         cfg.exclude_tests
     };
 
-    let opts = ScanOptions {
-        preset,
-        baseline_path: baseline,
-        exclude_tests,
-        max_file_bytes: cfg.max_file_bytes,
-    };
+    let index_path = flag_value(args, "--index").map(Path::new);
+    let checkpoint_path = flag_value(args, "--checkpoint").map(Path::new);
+    let resume = args.iter().any(|a| a == "--resume");
+    let stream_large = args.iter().any(|a| a == "--stream");
 
-    let report = match scan_target_with_options(target_path, &opts) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("{}", e);
-            return ExitCode::from(1);
+    let report = if index_path.is_some() || checkpoint_path.is_some() || resume || stream_large {
+        let ooc = prism_engine::OutOfCoreOptions {
+            preset,
+            exclude_tests,
+            max_file_bytes: cfg.max_file_bytes,
+            version: VERSION,
+            index_path,
+            checkpoint_path,
+            resume,
+            stream_large,
+        };
+        match prism_engine::scan_target_out_of_core(target_path, &ooc) {
+            Ok((r, st)) => {
+                if format == "text" {
+                    eprintln!(
+                        "[out-of-core] discovered={} skipped_unchanged={} skipped_checkpoint={} streamed={}",
+                        st.files_discovered,
+                        st.files_skipped_unchanged,
+                        st.files_skipped_checkpoint,
+                        st.files_streamed
+                    );
+                }
+                r
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        let opts = ScanOptions {
+            preset,
+            baseline_path: baseline,
+            exclude_tests,
+            max_file_bytes: cfg.max_file_bytes,
+        };
+        match scan_target_with_options(target_path, &opts) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{}", e);
+                return ExitCode::from(1);
+            }
         }
     };
 

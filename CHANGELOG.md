@@ -1,5 +1,11 @@
 # Changelog
 
+## [9.2.0] - 2026-12-27
+### Added (Out-of-Core Engine)
+- **Persistent Incremental Disk Index** (`crates/prism-engine/src/index.rs`): FNV-1a checksummed TSV index tracking `(size, mtime_secs, finding_count)` so repeat scans skip unchanged files.
+- **Chunked Streaming Scanner** (`crates/prism-engine/src/stream.rs`): fixed-buffer overlapping window scanner (`stream_scan_file`) computing exact byte Shannon entropy and scanning UTF-8 text without loading huge files into RAM.
+- **CLI Out-of-Core flags**: `prism scan --index <file> --checkpoint <file> --resume --stream` powered by `scan_target_out_of_core()`.
+
 ## [9.1.0] - 2026-12-27
 ### Added (`prism-c-audit` Intra-Procedural Taint & Control-Flow Awareness)
 - **Rule 10: `PRISM-C-TAINT-SINK`**: intra-procedural taint tracking from untrusted sources (`copy_from_user`, `getenv`, `fgets`, `read`, `recv`) with assignment propagation to sensitive sinks (`malloc`/`kmalloc`/`kzalloc`/`vmalloc`/`realloc` size arg, `memcpy`/`memmove` length arg).

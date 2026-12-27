@@ -1,6 +1,7 @@
 //! Directory scanning engine, preset resolution, `prism.toml`, `.prismignore`, baseline filtering, and scan history.
 
 pub mod checkpoint;
+pub mod index;
 pub mod intelligence;
 pub mod limits;
 pub mod os_diag;
@@ -9,6 +10,7 @@ pub mod port_check;
 pub mod sandbox;
 pub mod scanner;
 pub mod storage;
+pub mod stream;
 pub mod system;
 
 use prism_core::{json_escape, Category, ScanReport};
@@ -246,6 +248,204 @@ pub fn scan_target_with_options(
     }
 
     Ok(report)
+}
+
+/// Options for out-of-core incremental / checkpoint-resumable / streaming scans.
+#[derive(Debug, Clone)]
+pub struct OutOfCoreOptions<'a> {
+    pub preset: &'a str,
+    pub exclude_tests: bool,
+    pub max_file_bytes: u64,
+    pub version: &'a str,
+    pub index_path: Option<&'a Path>,
+    pub checkpoint_path: Option<&'a Path>,
+    pub resume: bool,
+    pub stream_large: bool,
+}
+
+/// Telemetry returned alongside an out-of-core scan report.
+#[derive(Debug, Clone, Default)]
+pub struct OutOfCoreStats {
+    pub files_discovered: usize,
+    pub files_skipped_unchanged: usize,
+    pub files_skipped_checkpoint: usize,
+    pub files_streamed: usize,
+}
+
+/// Scan a target with optional incremental disk index, crash-safe checkpoint/resume,
+/// and bounded-memory streaming for files larger than `max_file_bytes`.
+pub fn scan_target_out_of_core(
+    target: &Path,
+    opts: &OutOfCoreOptions<'_>,
+) -> Result<(ScanReport, OutOfCoreStats), String> {
+    if !target.exists() {
+        return Err(format!("target does not exist: {}", target.display()));
+    }
+    let start = Instant::now();
+    let cfg = PrismConfig::load(target);
+    let categories = preset_categories(opts.preset);
+    let mut ignore_entries = load_prismignore(target);
+    ignore_entries.extend(cfg.ignore_paths);
+
+    let mut budget = limits::ScanBudget::new(limits::ResourceLimits {
+        max_file_size: opts.max_file_bytes,
+        ..limits::ResourceLimits::default()
+    });
+    let mut all_files = Vec::new();
+    if target.is_file() {
+        all_files.push(target.to_path_buf());
+        budget.record_file();
+    } else {
+        collect_scannable_files(
+            target,
+            target,
+            &ignore_entries,
+            opts.exclude_tests,
+            0,
+            &mut budget,
+            &mut all_files,
+        );
+    }
+
+    let scan_root = if target.is_file() {
+        target.parent().unwrap_or(target)
+    } else {
+        target
+    };
+
+    let mut out_stats = OutOfCoreStats {
+        files_discovered: all_files.len(),
+        ..OutOfCoreStats::default()
+    };
+
+    let mut idx = if let Some(p) = opts.index_path {
+        index::IncrementalIndex::load_verified(p, opts.version, opts.preset)
+            .unwrap_or_else(|_| index::IncrementalIndex::new(opts.version, opts.preset))
+    } else {
+        index::IncrementalIndex::new(opts.version, opts.preset)
+    };
+
+    let mut ckpt = if opts.resume {
+        if let Some(p) = opts.checkpoint_path {
+            checkpoint::ScanCheckpoint::load_verified(p, opts.version, opts.preset).unwrap_or_else(
+                |_| checkpoint::ScanCheckpoint {
+                    version: opts.version.to_string(),
+                    target: target.display().to_string(),
+                    preset: opts.preset.to_string(),
+                    completed_files: std::collections::BTreeSet::new(),
+                },
+            )
+        } else {
+            checkpoint::ScanCheckpoint {
+                version: opts.version.to_string(),
+                target: target.display().to_string(),
+                preset: opts.preset.to_string(),
+                completed_files: std::collections::BTreeSet::new(),
+            }
+        }
+    } else {
+        checkpoint::ScanCheckpoint {
+            version: opts.version.to_string(),
+            target: target.display().to_string(),
+            preset: opts.preset.to_string(),
+            completed_files: std::collections::BTreeSet::new(),
+        }
+    };
+
+    let mut to_scan = Vec::new();
+    let mut streamed_findings = Vec::new();
+    let mut streamed_count = 0usize;
+
+    for path in all_files {
+        let rel = path
+            .strip_prefix(scan_root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+
+        if opts.resume && ckpt.completed_files.contains(&rel) {
+            out_stats.files_skipped_checkpoint += 1;
+            continue;
+        }
+        if opts.index_path.is_some() && idx.is_unchanged(&rel, &path) {
+            out_stats.files_skipped_unchanged += 1;
+            continue;
+        }
+
+        let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if opts.stream_large && len > opts.max_file_bytes {
+            if let Ok(sr) = stream::stream_scan_file(
+                &path,
+                &rel,
+                &categories,
+                256 * 1024,
+                4 * 1024,
+                64 * 1024 * 1024,
+            ) {
+                let fc = sr.findings.len();
+                streamed_findings.extend(sr.findings);
+                streamed_count += 1;
+                out_stats.files_streamed += 1;
+                idx.record(rel.clone(), &path, fc);
+                ckpt.completed_files.insert(rel);
+            }
+            continue;
+        }
+
+        to_scan.push(path);
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
+    let (mut report, _) = scanner::scan_files_parallel(
+        scan_root,
+        &to_scan,
+        &categories,
+        opts.preset,
+        opts.max_file_bytes,
+        workers,
+    );
+
+    let mut finding_counts = std::collections::HashMap::<String, usize>::new();
+    for f in &report.findings {
+        *finding_counts.entry(f.file.clone()).or_insert(0) += 1;
+    }
+    for path in &to_scan {
+        let rel = path
+            .strip_prefix(scan_root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        let fc = finding_counts.get(&rel).copied().unwrap_or(0);
+        idx.record(rel.clone(), path, fc);
+        ckpt.completed_files.insert(rel);
+    }
+
+    if let Some(p) = opts.index_path {
+        let _ = idx.save(p);
+    }
+    if let Some(p) = opts.checkpoint_path {
+        let _ = ckpt.save(p);
+    }
+
+    if !streamed_findings.is_empty() || streamed_count > 0 {
+        let mut all_findings = report.findings;
+        all_findings.extend(streamed_findings);
+        report = ScanReport::build(
+            target.display().to_string(),
+            opts.preset.to_string(),
+            report.summary.files_scanned + streamed_count,
+            start.elapsed().as_millis(),
+            all_findings,
+        );
+    } else {
+        report.target = target.display().to_string();
+        report.duration_ms = start.elapsed().as_millis();
+    }
+
+    Ok((report, out_stats))
 }
 
 /// Check read-only whether a path inside `root` is tracked by Git.
