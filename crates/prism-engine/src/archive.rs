@@ -1,11 +1,9 @@
 //! Zero-dependency read-only archive inspector (`.zip`, `.tar`).
 //!
 //! Inspects archive metadata and `STORE` / raw TAR entries directly in memory
-//! **without extracting anything to disk**. Flags:
-//! - Path traversal entries (`../` or absolute paths, "Zip Slip").
-//! - Zip-bomb indicators (extreme compression ratio or excessive entry count).
-//! - Suspicious double-extension executables (e.g. `invoice.pdf.exe`).
-//! - Embedded secrets/SAST findings in uncompressed text entries.
+//! **without extracting anything to disk**. Explicitly tracks analysis completeness
+//! per entry via [`CompletenessStatus`] so compressed `DEFLATE` streams are never
+//! misrepresented as fully scanned.
 
 use prism_analyzers::analyze_file;
 use prism_core::{Category, Finding};
@@ -19,14 +17,38 @@ const MAX_ENTRIES: usize = 10_000;
 const MAX_ENTRY_SCAN_BYTES: usize = 512 * 1024;
 const ZIP_BOMB_RATIO: u64 = 100;
 
-/// Metadata for a single entry inside an archive.
+/// Honest per-entry inspection completeness classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletenessStatus {
+    FullyInspected,
+    MetadataOnly,
+    UnsupportedCompression,
+    Truncated,
+    ResourceLimitExceeded,
+    InvalidArchive,
+}
+
+impl CompletenessStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompletenessStatus::FullyInspected => "fully_inspected",
+            CompletenessStatus::MetadataOnly => "metadata_only",
+            CompletenessStatus::UnsupportedCompression => "unsupported_compression",
+            CompletenessStatus::Truncated => "truncated",
+            CompletenessStatus::ResourceLimitExceeded => "resource_limit_exceeded",
+            CompletenessStatus::InvalidArchive => "invalid_archive",
+        }
+    }
+}
+
+/// Metadata and completeness status for a single archive entry.
 #[derive(Debug, Clone)]
 pub struct ArchiveEntry {
     pub name: String,
     pub compressed_size: u64,
     pub uncompressed_size: u64,
     pub method: u16,
-    pub flags: Vec<String>,
+    pub status: CompletenessStatus,
 }
 
 /// Complete read-only archive inspection report.
@@ -35,8 +57,11 @@ pub struct ArchiveReport {
     pub target: String,
     pub format: String,
     pub entries_inspected: usize,
+    pub fully_inspected: usize,
+    pub unsupported_compression: usize,
     pub truncated: bool,
     pub total_uncompressed_bytes: u64,
+    pub entries: Vec<ArchiveEntry>,
     pub alerts: Vec<String>,
     pub findings: Vec<Finding>,
 }
@@ -93,7 +118,10 @@ fn check_entry_name(name: &str, alerts: &mut Vec<String>) {
 
 fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveReport {
     let mut pos = 0usize;
+    let mut entries = Vec::new();
     let mut entries_inspected = 0usize;
+    let mut fully_inspected = 0usize;
+    let mut unsupported_compression = 0usize;
     let mut truncated = false;
     let mut total_uncompressed = 0u64;
     let mut alerts = Vec::new();
@@ -147,16 +175,36 @@ fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
         }
 
         let data_end = data_start.saturating_add(comp_size as usize);
-        if data_end > data.len() {
+        let status = if data_end > data.len() {
             truncated = true;
+            CompletenessStatus::Truncated
+        } else if name.ends_with('/') {
+            CompletenessStatus::MetadataOnly
+        } else if method != 0 {
+            unsupported_compression += 1;
+            CompletenessStatus::UnsupportedCompression
+        } else if (comp_size as usize) > MAX_ENTRY_SCAN_BYTES {
+            CompletenessStatus::ResourceLimitExceeded
+        } else if let Ok(text) = std::str::from_utf8(&data[data_start..data_end]) {
+            let display = format!("archive://{}", name);
+            findings.extend(analyze_file(&display, text, cats));
+            fully_inspected += 1;
+            CompletenessStatus::FullyInspected
+        } else {
+            // Binary STORE entry: metadata/name checked, not text-scanned.
+            CompletenessStatus::MetadataOnly
+        };
+
+        entries.push(ArchiveEntry {
+            name,
+            compressed_size: comp_size,
+            uncompressed_size: uncomp_size,
+            method,
+            status,
+        });
+
+        if data_end > data.len() {
             break;
-        }
-        // Scan uncompressed STORE entries (method 0) directly in memory.
-        if method == 0 && (comp_size as usize) <= MAX_ENTRY_SCAN_BYTES && !name.ends_with('/') {
-            if let Ok(text) = std::str::from_utf8(&data[data_start..data_end]) {
-                let display = format!("archive://{}", name);
-                findings.extend(analyze_file(&display, text, cats));
-            }
         }
         pos = data_end;
     }
@@ -165,8 +213,11 @@ fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
         target: target.to_string(),
         format: "zip".to_string(),
         entries_inspected,
+        fully_inspected,
+        unsupported_compression,
         truncated,
         total_uncompressed_bytes: total_uncompressed,
+        entries,
         alerts,
         findings,
     }
@@ -184,7 +235,9 @@ fn parse_tar_octal(field: &[u8]) -> u64 {
 
 fn parse_tar(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveReport {
     let mut pos = 0usize;
+    let mut entries = Vec::new();
     let mut entries_inspected = 0usize;
+    let mut fully_inspected = 0usize;
     let mut truncated = false;
     let mut total_uncompressed = 0u64;
     let mut alerts = Vec::new();
@@ -210,15 +263,32 @@ fn parse_tar(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
 
         let content_start = pos + 512;
         let content_end = content_start.saturating_add(size as usize);
-        if content_end > data.len() {
+        let status = if content_end > data.len() {
             truncated = true;
+            CompletenessStatus::Truncated
+        } else if typeflag != b'0' && typeflag != 0 {
+            CompletenessStatus::MetadataOnly
+        } else if (size as usize) > MAX_ENTRY_SCAN_BYTES {
+            CompletenessStatus::ResourceLimitExceeded
+        } else if let Ok(text) = std::str::from_utf8(&data[content_start..content_end]) {
+            let display = format!("archive://{}", name);
+            findings.extend(analyze_file(&display, text, cats));
+            fully_inspected += 1;
+            CompletenessStatus::FullyInspected
+        } else {
+            CompletenessStatus::MetadataOnly
+        };
+
+        entries.push(ArchiveEntry {
+            name,
+            compressed_size: size,
+            uncompressed_size: size,
+            method: 0,
+            status,
+        });
+
+        if content_end > data.len() {
             break;
-        }
-        if (typeflag == b'0' || typeflag == 0) && (size as usize) <= MAX_ENTRY_SCAN_BYTES {
-            if let Ok(text) = std::str::from_utf8(&data[content_start..content_end]) {
-                let display = format!("archive://{}", name);
-                findings.extend(analyze_file(&display, text, cats));
-            }
         }
         let padded = size.div_ceil(512) * 512;
         pos = content_start.saturating_add(padded as usize);
@@ -228,8 +298,11 @@ fn parse_tar(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
         target: target.to_string(),
         format: "tar".to_string(),
         entries_inspected,
+        fully_inspected,
+        unsupported_compression: 0,
         truncated,
         total_uncompressed_bytes: total_uncompressed,
+        entries,
         alerts,
         findings,
     }
@@ -239,15 +312,15 @@ fn parse_tar(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
 mod tests {
     use super::*;
 
-    fn make_store_zip(name: &str, content: &[u8]) -> Vec<u8> {
+    fn make_zip_entry(name: &str, method: u16, content: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"PK\x03\x04");
         out.extend_from_slice(&20u16.to_le_bytes()); // version
         out.extend_from_slice(&0u16.to_le_bytes()); // flags
-        out.extend_from_slice(&0u16.to_le_bytes()); // method STORE
+        out.extend_from_slice(&method.to_le_bytes()); // method (0=STORE, 8=DEFLATE)
         out.extend_from_slice(&0u16.to_le_bytes()); // mod time
         out.extend_from_slice(&0u16.to_le_bytes()); // mod date
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused for inspection)
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32
         out.extend_from_slice(&(content.len() as u32).to_le_bytes());
         out.extend_from_slice(&(content.len() as u32).to_le_bytes());
         out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -258,15 +331,23 @@ mod tests {
     }
 
     #[test]
-    fn zip_inspector_catches_zip_slip_double_ext_and_in_memory_secret() {
+    fn zip_inspector_reports_completeness_honestly_for_store_and_deflate() {
         let cats: HashSet<Category> = [Category::Secrets, Category::Sast].into_iter().collect();
-        let mut zip = make_store_zip("../evil/invoice.pdf.exe", b"MZ");
-        zip.extend_from_slice(&make_store_zip(
+        let mut zip = make_zip_entry("../evil/invoice.pdf.exe", 0, b"MZ");
+        zip.extend_from_slice(&make_zip_entry(
             "config.env",
+            0,
             b"AWS_KEY=AKIA9B8C7D6E5F4A3B2C\n",
         ));
+        zip.extend_from_slice(&make_zip_entry("compressed.txt", 8, b"\x01\x02\x03"));
         let rep = parse_zip("test.zip", &zip, &cats);
-        assert_eq!(rep.entries_inspected, 2);
+        assert_eq!(rep.entries_inspected, 3);
+        assert_eq!(rep.fully_inspected, 2);
+        assert_eq!(rep.unsupported_compression, 1);
+        assert_eq!(
+            rep.entries[2].status,
+            CompletenessStatus::UnsupportedCompression
+        );
         assert!(rep.alerts.iter().any(|a| a.contains("ZIP-SLIP")));
         assert!(rep.alerts.iter().any(|a| a.contains("DOUBLE-EXT")));
         assert!(!rep.findings.is_empty());
@@ -283,6 +364,7 @@ mod tests {
         tar[257..262].copy_from_slice(b"ustar");
         let rep = parse_tar("test.tar", &tar, &cats);
         assert_eq!(rep.entries_inspected, 1);
+        assert_eq!(rep.fully_inspected, 1);
         assert!(rep.alerts.iter().any(|a| a.contains("ZIP-SLIP")));
     }
 }

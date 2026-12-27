@@ -140,10 +140,12 @@ fn cmd_archive(args: &[String]) -> ExitCode {
             .collect::<Vec<_>>()
             .join(",");
         println!(
-            "{{\"target\":\"{}\",\"format\":\"{}\",\"entries_inspected\":{},\"truncated\":{},\"total_uncompressed_bytes\":{},\"alerts\":[{}],\"finding_count\":{}}}",
+            "{{\"target\":\"{}\",\"format\":\"{}\",\"entries_inspected\":{},\"fully_inspected\":{},\"unsupported_compression\":{},\"truncated\":{},\"total_uncompressed_bytes\":{},\"alerts\":[{}],\"finding_count\":{}}}",
             prism_core::json_escape(&rep.target),
             rep.format,
             rep.entries_inspected,
+            rep.fully_inspected,
+            rep.unsupported_compression,
             rep.truncated,
             rep.total_uncompressed_bytes,
             alerts_json,
@@ -151,10 +153,12 @@ fn cmd_archive(args: &[String]) -> ExitCode {
         );
     } else {
         println!(
-            "PRISM Archive [{}] | {} | entries={} | uncompressed={}B | alerts={} | findings={}",
+            "PRISM Archive [{}] | {} | entries={} | fully_inspected={} | unsupported_compression={} | uncompressed={}B | alerts={} | findings={}",
             rep.format.to_uppercase(),
             rep.target,
             rep.entries_inspected,
+            rep.fully_inspected,
+            rep.unsupported_compression,
             rep.total_uncompressed_bytes,
             rep.alerts.len(),
             rep.findings.len()
