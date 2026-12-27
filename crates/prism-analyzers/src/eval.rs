@@ -360,9 +360,140 @@ pub fn evaluate_builtin_corpus() -> (ConfusionMatrix, Vec<String>) {
     (cm, mismatches)
 }
 
+/// Result of evaluating a user-supplied external corpus manifest (TSV).
+///
+/// Manifest format (one case per line, `#` comments ignored):
+/// `<relative_path>\t<expected_rule_id_or_NONE>\t<provenance>`
+#[derive(Debug, Clone)]
+pub struct ExternalCorpusReport {
+    pub corpus_id: String,
+    pub corpus_hash: String,
+    pub total_cases: usize,
+    pub skipped_cases: usize,
+    pub aggregate: ConfusionMatrix,
+    pub per_rule: std::collections::BTreeMap<String, ConfusionMatrix>,
+    pub mismatches: Vec<String>,
+}
+
+/// Evaluate a user-supplied external corpus without making any network requests.
+pub fn evaluate_external_corpus(
+    manifest_path: &std::path::Path,
+) -> Result<ExternalCorpusReport, String> {
+    let raw = std::fs::read_to_string(manifest_path)
+        .map_err(|e| format!("read corpus manifest: {}", e))?;
+    let base_dir = manifest_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let corpus_id = manifest_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("external")
+        .to_string();
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in raw.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+
+    let all_cats: HashSet<Category> = [
+        Category::Secrets,
+        Category::Sast,
+        Category::Config,
+        Category::Privacy,
+        Category::Quality,
+        Category::AiSafety,
+    ]
+    .into_iter()
+    .collect();
+
+    let mut aggregate = ConfusionMatrix::default();
+    let mut per_rule: std::collections::BTreeMap<String, ConfusionMatrix> =
+        std::collections::BTreeMap::new();
+    let mut mismatches = Vec::new();
+    let mut total_cases = 0usize;
+    let mut skipped_cases = 0usize;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.splitn(3, '\t');
+        let (Some(rel), Some(expected_raw), _prov) = (parts.next(), parts.next(), parts.next())
+        else {
+            skipped_cases += 1;
+            continue;
+        };
+        let full = base_dir.join(rel.trim());
+        let Ok(content) = std::fs::read_to_string(&full) else {
+            skipped_cases += 1;
+            continue;
+        };
+        total_cases += 1;
+        let findings = analyze_file(rel.trim(), &content, &all_cats);
+        let ids: HashSet<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
+        let expected = expected_raw.trim();
+        if expected.eq_ignore_ascii_case("NONE") || expected.is_empty() {
+            if findings.is_empty() {
+                aggregate.tn += 1;
+            } else {
+                aggregate.fp += findings.len();
+                for extra in &ids {
+                    per_rule.entry((*extra).to_string()).or_default().fp += 1;
+                }
+                mismatches.push(format!("FP {}: unexpected {:?}", rel.trim(), ids));
+            }
+        } else if ids.contains(expected) {
+            aggregate.tp += 1;
+            per_rule.entry(expected.to_string()).or_default().tp += 1;
+            for extra in ids.iter().filter(|&&id| id != expected) {
+                aggregate.fp += 1;
+                per_rule.entry((*extra).to_string()).or_default().fp += 1;
+            }
+        } else {
+            aggregate.fn_ += 1;
+            per_rule.entry(expected.to_string()).or_default().fn_ += 1;
+            mismatches.push(format!("FN {}: expected {}", rel.trim(), expected));
+        }
+    }
+
+    Ok(ExternalCorpusReport {
+        corpus_id,
+        corpus_hash: format!("{:016x}", hash),
+        total_cases,
+        skipped_cases,
+        aggregate,
+        per_rule,
+        mismatches,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_corpus_evaluates_tsv_manifest_with_provenance() {
+        let dir =
+            std::env::temp_dir().join(format!("prism_ext_eval_{}", prism_core::now_unix_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pos.py"), "subprocess.run(x, shell=True)\n").unwrap();
+        std::fs::write(dir.join("neg.py"), "x = 1 + 2\n").unwrap();
+        let manifest = dir.join("manifest.tsv");
+        std::fs::write(
+            &manifest,
+            "# rel\texpected\tprovenance\npos.py\tPRISM-SAST-SHELL\tsynthetic-demo\nneg.py\tNONE\tsynthetic-demo\n",
+        )
+        .unwrap();
+        let rep = evaluate_external_corpus(&manifest).unwrap();
+        assert_eq!(rep.total_cases, 2);
+        assert_eq!(rep.skipped_cases, 0);
+        assert_eq!(rep.aggregate.tp, 1);
+        assert_eq!(rep.aggregate.tn, 1);
+        assert!(rep.mismatches.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builtin_corpus_achieves_high_accuracy_with_zero_mismatches() {

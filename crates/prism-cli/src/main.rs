@@ -1035,6 +1035,32 @@ fn cmd_correlate(args: &[String]) -> ExitCode {
 }
 
 fn cmd_accuracy(args: &[String]) -> ExitCode {
+    if let Some(corpus_path) = flag_value(args, "--corpus") {
+        match prism_analyzers::eval::evaluate_external_corpus(Path::new(corpus_path)) {
+            Ok(rep) => {
+                let per_rule: Vec<String> = rep
+                    .per_rule
+                    .iter()
+                    .map(|(r, m)| format!("\"{}\":{}", json_escape(r), m.to_json()))
+                    .collect();
+                println!(
+                    "{{\"corpus_id\":\"{}\",\"corpus_hash\":\"{}\",\"total_cases\":{},\"skipped_cases\":{},\"aggregate_metrics\":{},\"per_rule_metrics\":{{{}}},\"mismatches\":{},\"limitations\":[\"User-supplied external corpus; zero findings does not prove absence of vulnerabilities.\"]}}",
+                    json_escape(&rep.corpus_id),
+                    rep.corpus_hash,
+                    rep.total_cases,
+                    rep.skipped_cases,
+                    rep.aggregate.to_json(),
+                    per_rule.join(","),
+                    rep.mismatches.len()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("external corpus evaluation failed: {}", e);
+                return ExitCode::from(1);
+            }
+        }
+    }
     let (cm, mismatches) = evaluate_builtin_corpus();
     if args.iter().any(|a| a == "--per-rule") {
         let map = evaluate_per_rule();
