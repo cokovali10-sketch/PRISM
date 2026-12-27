@@ -1,5 +1,16 @@
 # Changelog
 
+## [11.1.0] - 2026-12-27
+### Fixed & Verified (Incremental Intelligence & Verification)
+- **Exact incremental scan correctness** (`crates/prism-engine/src/index.rs`, `crates/prism-engine/src/lib.rs`, `crates/prism-engine/tests/incremental.rs`):
+  - Upgraded `IncrementalIndex` to schema `format=2` storing complete lossless hex-encoded `Finding` records per file.
+  - Restores cached findings on unchanged files so `cold_report == warm_report` (identical `files_scanned`, `findings`, `security_score`, `quality_score`).
+  - Atomic transactional write via sibling `.tmp.<pid>` + `sync_all()` + `rename()`.
+  - Automatically prunes deleted files (`retain_paths`) and excludes the active index/checkpoint file from discovery.
+- **Archive completeness taxonomy** (`crates/prism-engine/src/archive.rs`): explicit per-entry `CompletenessStatus` (`FullyInspected`, `MetadataOnly`, `UnsupportedCompression`, `Truncated`, `ResourceLimitExceeded`, `InvalidArchive`) so compressed `DEFLATE` streams are never misrepresented as content-scanned.
+- **Accuracy Lab 2.0** (`crates/prism-analyzers/src/eval.rs`, `prism accuracy --corpus <path>`): user-supplied TSV corpus evaluation with FNV-1a manifest hash, provenance, per-rule `ConfusionMatrix`, and honest limitations.
+- **C-Audit validation** (`crates/prism-c-audit/tests/cve_pairs.rs`): added regression tests for `goto` error-path cleanup, guarded `realloc`, and clean cross-file call graphs (16 differential tests).
+
 ## [11.0.0] - 2026-12-27
 ### Added (Cross-Layer Correlation Graph)
 - **Cross-Layer Correlation Engine** (`crates/prism-engine/src/cross_layer.rs`): unifies signals across **source** (secrets/SAST/AI safety), **architecture** (dependency cycles & high fan-out hubs), **storage** (cache bloat & duplicate groups), and **archive** anomalies with honest relation labels (`strong_correlation`, `possible_relation`).
