@@ -1,5 +1,9 @@
 # Changelog
 
+## [10.1.0] - 2026-12-27
+### Added (Inter-procedural C/C++ Call-Graph Taint)
+- **Cross-file C Call Graph** (`crates/prism-c-audit/src/callgraph.rs`): indexes function definitions and call edges across `.c`/`.h` files, identifies untrusted source functions (`copy_from_user`, `getenv`, `fgets`, `read`, `recv`) and sink functions (`malloc`, `realloc`, `memcpy`, `system`, `strcpy`, etc.), and finds multi-hop inter-procedural taint paths via BFS (`source_fn -> ... -> sink_fn`).
+
 ## [10.0.0] - 2026-12-27
 ### Added (Deep AV & Smart Cache Catalog)
 - **PE per-section Shannon entropy analyzer** (`analyze_pe_sections` in `prism-antivirus`): detects high-entropy packed/encrypted sections (≥ 7.2 bits/byte) across PE32/PE32+ binaries.

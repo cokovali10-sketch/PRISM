@@ -13,6 +13,7 @@
 //! 9. `PRISM-C-USE-AFTER-FREE`: `ptr->field` dereferenced after `free(ptr)`/`kfree(p)` in the same scope (error-path `return`/`goto` aware).
 //! 10. `PRISM-C-TAINT-SINK`: intra-procedural taint propagation from untrusted sources (`getenv`, `recv`, `read`, `fgets`, `copy_from_user`) to dangerous sinks (`system`, `popen`, `printf`, `memcpy` length, `malloc`/`kmalloc`).
 
+pub mod callgraph;
 pub mod external;
 pub mod tokenizer;
 
