@@ -110,3 +110,60 @@ fn bounds_checked_capacity_suppresses_alloc_overflow() {
     let safe = "void *grow(void *p, size_t cap) {\n    if (cap > 1024)\n        return NULL;\n    return realloc(p, cap * sizeof(int));\n}\n";
     assert!(!rule_ids(safe).contains("PRISM-C-ALLOC-OVERFLOW"));
 }
+
+#[test]
+fn error_path_goto_cleanup_does_not_trigger_uaf() {
+    let code = r#"
+void process(int ok) {
+    char *buf = malloc(64);
+    if (!buf) return;
+    if (!ok) {
+        free(buf);
+        goto err;
+    }
+    buf[0] = 'x';
+    free(buf);
+    buf = NULL;
+err:
+    return;
+}
+"#;
+    let hits = audit_c_source("goto_uaf.c", code);
+    assert!(
+        !hits.iter().any(|f| f.rule_id == "PRISM-C-USE-AFTER-FREE"),
+        "unexpected UAF on goto error path: {:?}",
+        hits
+    );
+}
+
+#[test]
+fn checked_realloc_does_not_trigger_unchecked_malloc() {
+    let code = r#"
+int grow(void **ptr, size_t n) {
+    if (n > 1024) return -1;
+    void *tmp = realloc(*ptr, n * 8);
+    if (!tmp) return -1;
+    *ptr = tmp;
+    return 0;
+}
+"#;
+    let hits = audit_c_source("grow.c", code);
+    assert!(
+        !hits.iter().any(|f| f.rule_id == "PRISM-C-UNCHECKED-MALLOC"),
+        "unexpected unchecked malloc: {:?}",
+        hits
+    );
+    assert!(
+        !hits.iter().any(|f| f.rule_id == "PRISM-C-ALLOC-OVERFLOW"),
+        "unexpected alloc overflow on guarded n: {:?}",
+        hits
+    );
+}
+
+#[test]
+fn call_graph_clean_files_produce_no_taint_paths() {
+    let f1 = "void reader(char *b) { read(0, b, 16); log_msg(b); }\n";
+    let f2 = "void log_msg(const char *s) { (void)s; }\n";
+    let cg = prism_c_audit::callgraph::build_call_graph(&[("a.c", f1), ("b.c", f2)]);
+    assert!(cg.taint_paths.is_empty());
+}
