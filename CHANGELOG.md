@@ -1,5 +1,11 @@
 # Changelog
 
+## [9.3.0] - 2026-12-27
+### Added (Zero-Dep Archive Inspector)
+- **Read-only archive scanning** (`crates/prism-engine/src/archive.rs`): inspects `.zip` and `.tar` files **without extracting to disk**.
+- Flags Zip-Slip path traversal (`../`, absolute paths), zip-bomb compression ratios (≥100:1 & ≥1 MB), suspicious double-extension executables (`.pdf.exe`, `.doc.exe`, etc.), and runs PRISM analyzers directly in memory on uncompressed `STORE`/TAR entries.
+- New CLI command `prism archive <file.zip|.tar> [--json]`.
+
 ## [9.2.0] - 2026-12-27
 ### Added (Out-of-Core Engine)
 - **Persistent Incremental Disk Index** (`crates/prism-engine/src/index.rs`): FNV-1a checksummed TSV index tracking `(size, mtime_secs, finding_count)` so repeat scans skip unchanged files.

@@ -1,0 +1,288 @@
+//! Zero-dependency read-only archive inspector (`.zip`, `.tar`).
+//!
+//! Inspects archive metadata and `STORE` / raw TAR entries directly in memory
+//! **without extracting anything to disk**. Flags:
+//! - Path traversal entries (`../` or absolute paths, "Zip Slip").
+//! - Zip-bomb indicators (extreme compression ratio or excessive entry count).
+//! - Suspicious double-extension executables (e.g. `invoice.pdf.exe`).
+//! - Embedded secrets/SAST findings in uncompressed text entries.
+
+use prism_analyzers::analyze_file;
+use prism_core::{Category, Finding};
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRIES: usize = 10_000;
+const MAX_ENTRY_SCAN_BYTES: usize = 512 * 1024;
+const ZIP_BOMB_RATIO: u64 = 100;
+
+/// Metadata for a single entry inside an archive.
+#[derive(Debug, Clone)]
+pub struct ArchiveEntry {
+    pub name: String,
+    pub compressed_size: u64,
+    pub uncompressed_size: u64,
+    pub method: u16,
+    pub flags: Vec<String>,
+}
+
+/// Complete read-only archive inspection report.
+#[derive(Debug, Clone)]
+pub struct ArchiveReport {
+    pub target: String,
+    pub format: String,
+    pub entries_inspected: usize,
+    pub truncated: bool,
+    pub total_uncompressed_bytes: u64,
+    pub alerts: Vec<String>,
+    pub findings: Vec<Finding>,
+}
+
+/// Inspect a `.zip` or `.tar` file read-only without extracting to disk.
+pub fn scan_archive(path: &Path) -> Result<ArchiveReport, String> {
+    let f = File::open(path).map_err(|e| format!("open archive: {}", e))?;
+    let mut buf = Vec::new();
+    f.take(MAX_ARCHIVE_BYTES)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read archive: {}", e))?;
+
+    let cats: HashSet<Category> = [
+        Category::Secrets,
+        Category::Sast,
+        Category::Config,
+        Category::AiSafety,
+    ]
+    .into_iter()
+    .collect();
+
+    if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") {
+        Ok(parse_zip(&path.display().to_string(), &buf, &cats))
+    } else if is_tar(&buf) {
+        Ok(parse_tar(&path.display().to_string(), &buf, &cats))
+    } else {
+        Err("unsupported archive format (expected .zip or .tar)".to_string())
+    }
+}
+
+fn check_entry_name(name: &str, alerts: &mut Vec<String>) {
+    if name.contains("../")
+        || name.contains("..\\")
+        || name.starts_with('/')
+        || name.starts_with('\\')
+    {
+        alerts.push(format!("ZIP-SLIP: path traversal entry `{}`", name));
+    }
+    let lower = name.to_ascii_lowercase();
+    let dbl = [
+        ".pdf.exe",
+        ".doc.exe",
+        ".docx.exe",
+        ".jpg.exe",
+        ".png.exe",
+        ".txt.exe",
+        ".pdf.scr",
+        ".zip.exe",
+    ];
+    if dbl.iter().any(|ext| lower.ends_with(ext)) {
+        alerts.push(format!("DOUBLE-EXT: suspicious executable name `{}`", name));
+    }
+}
+
+fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveReport {
+    let mut pos = 0usize;
+    let mut entries_inspected = 0usize;
+    let mut truncated = false;
+    let mut total_uncompressed = 0u64;
+    let mut alerts = Vec::new();
+    let mut findings = Vec::new();
+
+    while pos + 30 <= data.len() {
+        if &data[pos..pos + 4] != b"PK\x03\x04" {
+            break;
+        }
+        if entries_inspected >= MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let method = u16::from_le_bytes([data[pos + 8], data[pos + 9]]);
+        let comp_size = u32::from_le_bytes([
+            data[pos + 18],
+            data[pos + 19],
+            data[pos + 20],
+            data[pos + 21],
+        ]) as u64;
+        let uncomp_size = u32::from_le_bytes([
+            data[pos + 22],
+            data[pos + 23],
+            data[pos + 24],
+            data[pos + 25],
+        ]) as u64;
+        let name_len = u16::from_le_bytes([data[pos + 26], data[pos + 27]]) as usize;
+        let extra_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
+
+        let name_start = pos + 30;
+        let name_end = name_start.saturating_add(name_len);
+        let data_start = name_end.saturating_add(extra_len);
+        if name_end > data.len() || data_start > data.len() {
+            truncated = true;
+            break;
+        }
+        let name = String::from_utf8_lossy(&data[name_start..name_end]).to_string();
+        entries_inspected += 1;
+        total_uncompressed = total_uncompressed.saturating_add(uncomp_size);
+
+        check_entry_name(&name, &mut alerts);
+        if comp_size > 0 && uncomp_size / comp_size >= ZIP_BOMB_RATIO && uncomp_size >= 1024 * 1024
+        {
+            alerts.push(format!(
+                "ZIP-BOMB: `{}` ratio {}:1 ({} -> {} bytes)",
+                name,
+                uncomp_size / comp_size,
+                comp_size,
+                uncomp_size
+            ));
+        }
+
+        let data_end = data_start.saturating_add(comp_size as usize);
+        if data_end > data.len() {
+            truncated = true;
+            break;
+        }
+        // Scan uncompressed STORE entries (method 0) directly in memory.
+        if method == 0 && (comp_size as usize) <= MAX_ENTRY_SCAN_BYTES && !name.ends_with('/') {
+            if let Ok(text) = std::str::from_utf8(&data[data_start..data_end]) {
+                let display = format!("archive://{}", name);
+                findings.extend(analyze_file(&display, text, cats));
+            }
+        }
+        pos = data_end;
+    }
+
+    ArchiveReport {
+        target: target.to_string(),
+        format: "zip".to_string(),
+        entries_inspected,
+        truncated,
+        total_uncompressed_bytes: total_uncompressed,
+        alerts,
+        findings,
+    }
+}
+
+fn is_tar(data: &[u8]) -> bool {
+    data.len() >= 512 && (&data[257..262] == b"ustar")
+}
+
+fn parse_tar_octal(field: &[u8]) -> u64 {
+    let s = String::from_utf8_lossy(field);
+    let trimmed = s.trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    u64::from_str_radix(trimmed, 8).unwrap_or(0)
+}
+
+fn parse_tar(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveReport {
+    let mut pos = 0usize;
+    let mut entries_inspected = 0usize;
+    let mut truncated = false;
+    let mut total_uncompressed = 0u64;
+    let mut alerts = Vec::new();
+    let mut findings = Vec::new();
+
+    while pos + 512 <= data.len() {
+        let header = &data[pos..pos + 512];
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+        if entries_inspected >= MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let name_end = header[..100].iter().position(|&b| b == 0).unwrap_or(100);
+        let name = String::from_utf8_lossy(&header[..name_end]).to_string();
+        let size = parse_tar_octal(&header[124..136]);
+        let typeflag = header[156];
+
+        entries_inspected += 1;
+        total_uncompressed = total_uncompressed.saturating_add(size);
+        check_entry_name(&name, &mut alerts);
+
+        let content_start = pos + 512;
+        let content_end = content_start.saturating_add(size as usize);
+        if content_end > data.len() {
+            truncated = true;
+            break;
+        }
+        if (typeflag == b'0' || typeflag == 0) && (size as usize) <= MAX_ENTRY_SCAN_BYTES {
+            if let Ok(text) = std::str::from_utf8(&data[content_start..content_end]) {
+                let display = format!("archive://{}", name);
+                findings.extend(analyze_file(&display, text, cats));
+            }
+        }
+        let padded = size.div_ceil(512) * 512;
+        pos = content_start.saturating_add(padded as usize);
+    }
+
+    ArchiveReport {
+        target: target.to_string(),
+        format: "tar".to_string(),
+        entries_inspected,
+        truncated,
+        total_uncompressed_bytes: total_uncompressed,
+        alerts,
+        findings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_store_zip(name: &str, content: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes()); // version
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method STORE
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused for inspection)
+        out.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(content);
+        out
+    }
+
+    #[test]
+    fn zip_inspector_catches_zip_slip_double_ext_and_in_memory_secret() {
+        let cats: HashSet<Category> = [Category::Secrets, Category::Sast].into_iter().collect();
+        let mut zip = make_store_zip("../evil/invoice.pdf.exe", b"MZ");
+        zip.extend_from_slice(&make_store_zip(
+            "config.env",
+            b"AWS_KEY=AKIA9B8C7D6E5F4A3B2C\n",
+        ));
+        let rep = parse_zip("test.zip", &zip, &cats);
+        assert_eq!(rep.entries_inspected, 2);
+        assert!(rep.alerts.iter().any(|a| a.contains("ZIP-SLIP")));
+        assert!(rep.alerts.iter().any(|a| a.contains("DOUBLE-EXT")));
+        assert!(!rep.findings.is_empty());
+    }
+
+    #[test]
+    fn tar_inspector_catches_traversal_without_extraction() {
+        let cats: HashSet<Category> = [Category::Secrets].into_iter().collect();
+        let mut tar = vec![0u8; 1024];
+        let name = b"../../etc/passwd";
+        tar[..name.len()].copy_from_slice(name);
+        tar[124..135].copy_from_slice(b"00000000000");
+        tar[156] = b'0';
+        tar[257..262].copy_from_slice(b"ustar");
+        let rep = parse_tar("test.tar", &tar, &cats);
+        assert_eq!(rep.entries_inspected, 1);
+        assert!(rep.alerts.iter().any(|a| a.contains("ZIP-SLIP")));
+    }
+}

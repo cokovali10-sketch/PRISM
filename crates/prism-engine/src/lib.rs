@@ -1,5 +1,6 @@
 //! Directory scanning engine, preset resolution, `prism.toml`, `.prismignore`, baseline filtering, and scan history.
 
+pub mod archive;
 pub mod checkpoint;
 pub mod index;
 pub mod intelligence;

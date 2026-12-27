@@ -56,6 +56,7 @@ fn main() -> ExitCode {
         "logs" => cmd_logs(&args[1..]),
         "db" => cmd_db(&args[1..]),
         "av" => cmd_av(&args[1..]),
+        "archive" => cmd_archive(&args[1..]),
         "c-audit" => cmd_c_audit(&args[1..]),
         "policy-check" => cmd_policy_check(&args[1..]),
         "test-env" => cmd_test_env(&args[1..]),
@@ -93,6 +94,7 @@ USAGE:\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
     prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
     prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
+    prism archive <file.zip|.tar> [--json]                Read-only archive inspection without extraction\n\
     prism c-audit <path> [--json]                         Structural C/Linux kernel vulnerability analyzer\n\
     prism policy-check <command> [--json]                 Evaluate shell command safety (AgentBox policy gate)\n\
     prism test-env [--json]                               Run isolated MATRIX-style verification environment\n\
@@ -115,6 +117,63 @@ USAGE:\n\
     prism version\n",
         VERSION
     );
+}
+
+fn cmd_archive(args: &[String]) -> ExitCode {
+    let Some(target) = args.first().filter(|s| !s.starts_with("--")) else {
+        eprintln!("Usage: prism archive <file.zip|.tar> [--json]");
+        return ExitCode::from(2);
+    };
+    let as_json = args.iter().any(|a| a == "--json");
+    let rep = match prism_engine::archive::scan_archive(Path::new(target)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("archive scan failed: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if as_json {
+        let alerts_json = rep
+            .alerts
+            .iter()
+            .map(|a| format!("\"{}\"", prism_core::json_escape(a)))
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            "{{\"target\":\"{}\",\"format\":\"{}\",\"entries_inspected\":{},\"truncated\":{},\"total_uncompressed_bytes\":{},\"alerts\":[{}],\"finding_count\":{}}}",
+            prism_core::json_escape(&rep.target),
+            rep.format,
+            rep.entries_inspected,
+            rep.truncated,
+            rep.total_uncompressed_bytes,
+            alerts_json,
+            rep.findings.len()
+        );
+    } else {
+        println!(
+            "PRISM Archive [{}] | {} | entries={} | uncompressed={}B | alerts={} | findings={}",
+            rep.format.to_uppercase(),
+            rep.target,
+            rep.entries_inspected,
+            rep.total_uncompressed_bytes,
+            rep.alerts.len(),
+            rep.findings.len()
+        );
+        for a in &rep.alerts {
+            println!("  [ALERT] {}", a);
+        }
+        for f in &rep.findings {
+            println!(
+                "  [{}] {} {}:{} — {}",
+                f.severity.as_str().to_uppercase(),
+                f.rule_id,
+                f.file,
+                f.line,
+                f.title
+            );
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_suite(args: &[String]) -> ExitCode {
