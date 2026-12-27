@@ -1,99 +1,154 @@
-//! Persistent incremental file index for fast repeat scans of large trees.
+//! Transactional persistent incremental index for exact repeat scans.
 //!
-//! Stores `(size, mtime_secs, finding_count)` keyed by relative path in a
-//! compact line-oriented file protected by a deterministic FNV-1a footer checksum.
-//! Zero external dependencies; safe to delete or rebuild at any time.
+//! Stores per-file metadata `(size, mtime_secs)` **alongside the complete list of
+//! [`Finding`] records** produced for that file, using lossless hex-encoded fields
+//! protected by a deterministic FNV-1a integrity checksum and atomic temp-file write.
+//!
+//! Guarantee: when a repository is unchanged, a warm incremental scan returns the
+//! exact same `files_scanned`, `findings`, `security_score`, and `quality_score`
+//! as a cold full scan (`cold_report == warm_report`).
 
-use std::collections::BTreeMap;
-use std::fs;
+use prism_core::{Category, Confidence, Finding, Severity};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-/// Metadata snapshot for a single previously scanned file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// On-disk index schema version; bump whenever serialization format changes.
+pub const INDEX_FORMAT_VERSION: &str = "2";
+
+/// Metadata and cached findings for a single previously scanned file.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
     pub size: u64,
     pub mtime_secs: u64,
-    pub finding_count: usize,
+    pub findings: Vec<Finding>,
 }
 
-/// On-disk incremental index keyed by normalized relative path.
+/// On-disk transactional incremental index keyed by normalized relative path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IncrementalIndex {
+    pub format_version: String,
     pub version: String,
     pub preset: String,
     pub entries: BTreeMap<String, IndexEntry>,
 }
 
 impl IncrementalIndex {
-    /// Create a fresh empty index for the given `(version, preset)`.
+    /// Create a fresh empty index for `(version, preset)`.
     pub fn new(version: impl Into<String>, preset: impl Into<String>) -> Self {
         Self {
+            format_version: INDEX_FORMAT_VERSION.to_string(),
             version: version.into(),
             preset: preset.into(),
             entries: BTreeMap::new(),
         }
     }
 
-    /// Return `true` when `path` exists with the exact same `size` and `mtime_secs` as indexed.
-    pub fn is_unchanged(&self, rel_path: &str, full_path: &Path) -> bool {
-        let Some(entry) = self.entries.get(rel_path) else {
-            return false;
-        };
-        let Ok(meta) = fs::metadata(full_path) else {
-            return false;
-        };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        entry.size == meta.len() && entry.mtime_secs == mtime
+    /// Return cached entry when `full_path` exists with exact same `(size, mtime_secs)`.
+    pub fn get_unchanged(&self, rel_path: &str, full_path: &Path) -> Option<&IndexEntry> {
+        let entry = self.entries.get(rel_path)?;
+        let (size, mtime) = file_stat(full_path)?;
+        if entry.size == size && entry.mtime_secs == mtime {
+            Some(entry)
+        } else {
+            None
+        }
     }
 
-    /// Record or update an entry using current file metadata.
-    pub fn record(&mut self, rel_path: impl Into<String>, full_path: &Path, finding_count: usize) {
-        let Ok(meta) = fs::metadata(full_path) else {
+    /// Return `true` when `full_path` matches the indexed `(size, mtime_secs)`.
+    pub fn is_unchanged(&self, rel_path: &str, full_path: &Path) -> bool {
+        self.get_unchanged(rel_path, full_path).is_some()
+    }
+
+    /// Record or replace the cached findings for a file using current filesystem stat.
+    pub fn record(
+        &mut self,
+        rel_path: impl Into<String>,
+        full_path: &Path,
+        findings: Vec<Finding>,
+    ) {
+        let Some((size, mtime_secs)) = file_stat(full_path) else {
             return;
         };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
         self.entries.insert(
             rel_path.into(),
             IndexEntry {
-                size: meta.len(),
-                mtime_secs: mtime,
-                finding_count,
+                size,
+                mtime_secs,
+                findings,
             },
         );
     }
 
-    /// Persist index atomically (temp write + rename fallback) with FNV-1a integrity checksum.
+    /// Remove indexed entries whose relative paths are no longer present in `live_paths`.
+    pub fn retain_paths(&mut self, live_paths: &BTreeSet<String>) {
+        self.entries.retain(|k, _| live_paths.contains(k));
+    }
+
+    /// Persist index atomically via a sibling temp file, `sync_all`, and rename.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent).map_err(|e| format!("create index dir: {}", e))?;
             }
         }
-        let mut body = format!("version={}\npreset={}\n", self.version, self.preset);
+        let mut body = format!(
+            "format={}\nversion={}\npreset={}\n",
+            INDEX_FORMAT_VERSION, self.version, self.preset
+        );
         for (rel, e) in &self.entries {
-            let safe_rel = rel.replace(['\t', '\n'], " ");
             body.push_str(&format!(
                 "e\t{}\t{}\t{}\t{}\n",
-                e.size, e.mtime_secs, e.finding_count, safe_rel
+                e.size,
+                e.mtime_secs,
+                e.findings.len(),
+                hex_encode(rel.as_bytes())
             ));
+            for f in &e.findings {
+                body.push_str(&format!(
+                    "f\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    hex_encode(f.fingerprint.as_bytes()),
+                    hex_encode(f.rule_id.as_bytes()),
+                    f.category.as_str(),
+                    f.severity.as_str(),
+                    f.confidence.as_str(),
+                    hex_encode(f.title.as_bytes()),
+                    hex_encode(f.file.as_bytes()),
+                    f.line,
+                    hex_encode(f.evidence.as_bytes()),
+                    hex_encode(f.remediation.as_bytes()),
+                ));
+            }
         }
         let sum = fnv1a_hex(body.as_bytes());
         let content = format!("{}checksum={}\n", body, sum);
-        fs::write(path, content).map_err(|e| format!("write index: {}", e))
+
+        let tmp_name = format!(
+            "{}.tmp.{}",
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("prism_index"),
+            std::process::id()
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        {
+            let mut file =
+                File::create(&tmp_path).map_err(|e| format!("create temp index: {}", e))?;
+            file.write_all(content.as_bytes())
+                .map_err(|e| format!("write temp index: {}", e))?;
+            file.sync_all()
+                .map_err(|e| format!("sync temp index: {}", e))?;
+        }
+        // Windows `rename` fails if destination exists; replace cleanly only after temp is synced.
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        fs::rename(&tmp_path, path).map_err(|e| format!("commit temp index: {}", e))
     }
 
-    /// Load index and verify checksum plus matching `(version, preset)`.
+    /// Load index and verify FNV-1a checksum plus matching `(format, version, preset)`.
     pub fn load_verified(
         path: &Path,
         expected_version: &str,
@@ -108,39 +163,149 @@ impl IncrementalIndex {
         }
 
         let mut idx = Self::new("", "");
+        idx.format_version.clear();
+        let mut current_key: Option<String> = None;
+
         for line in body.lines() {
-            if let Some(v) = line.strip_prefix("version=") {
+            if let Some(v) = line.strip_prefix("format=") {
+                idx.format_version = v.to_string();
+            } else if let Some(v) = line.strip_prefix("version=") {
                 idx.version = v.to_string();
             } else if let Some(v) = line.strip_prefix("preset=") {
                 idx.preset = v.to_string();
             } else if let Some(rest) = line.strip_prefix("e\t") {
                 let mut parts = rest.splitn(4, '\t');
-                let (Some(sz), Some(mt), Some(fc), Some(rel)) =
+                let (Some(sz), Some(mt), Some(_fc), Some(rel_hex)) =
                     (parts.next(), parts.next(), parts.next(), parts.next())
                 else {
-                    continue;
+                    return Err("malformed index entry record".to_string());
                 };
-                if let (Ok(size), Ok(mtime_secs), Ok(finding_count)) =
-                    (sz.parse::<u64>(), mt.parse::<u64>(), fc.parse::<usize>())
-                {
-                    idx.entries.insert(
-                        rel.to_string(),
-                        IndexEntry {
-                            size,
-                            mtime_secs,
-                            finding_count,
-                        },
-                    );
+                let size = sz
+                    .parse::<u64>()
+                    .map_err(|_| "invalid entry size".to_string())?;
+                let mtime_secs = mt
+                    .parse::<u64>()
+                    .map_err(|_| "invalid entry mtime".to_string())?;
+                let rel = hex_decode_utf8(rel_hex)?;
+                idx.entries.insert(
+                    rel.clone(),
+                    IndexEntry {
+                        size,
+                        mtime_secs,
+                        findings: Vec::new(),
+                    },
+                );
+                current_key = Some(rel);
+            } else if let Some(rest) = line.strip_prefix("f\t") {
+                let key = current_key
+                    .as_ref()
+                    .ok_or_else(|| "orphan finding record in index".to_string())?;
+                let f = decode_finding_line(rest)?;
+                if let Some(entry) = idx.entries.get_mut(key) {
+                    entry.findings.push(f);
                 }
             }
         }
-        if idx.version != expected_version || idx.preset != expected_preset {
+
+        if idx.format_version != INDEX_FORMAT_VERSION
+            || idx.version != expected_version
+            || idx.preset != expected_preset
+        {
             return Err(format!(
-                "incompatible index (version={}/{}, preset={}/{})",
-                idx.version, expected_version, idx.preset, expected_preset
+                "incompatible index (format={}/{}, version={}/{}, preset={}/{})",
+                idx.format_version,
+                INDEX_FORMAT_VERSION,
+                idx.version,
+                expected_version,
+                idx.preset,
+                expected_preset
             ));
         }
         Ok(idx)
+    }
+}
+
+fn file_stat(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+fn decode_finding_line(rest: &str) -> Result<Finding, String> {
+    let parts: Vec<&str> = rest.split('\t').collect();
+    if parts.len() != 10 {
+        return Err(format!(
+            "malformed finding record (expected 10 fields, got {})",
+            parts.len()
+        ));
+    }
+    let category = Category::parse(parts[2]).ok_or_else(|| "invalid category".to_string())?;
+    let severity = match parts[3] {
+        "critical" => Severity::Critical,
+        "high" => Severity::High,
+        "medium" => Severity::Medium,
+        "low" => Severity::Low,
+        "info" => Severity::Info,
+        _ => return Err("invalid severity".to_string()),
+    };
+    let confidence = match parts[4] {
+        "high" => Confidence::High,
+        "medium" => Confidence::Medium,
+        "low" => Confidence::Low,
+        _ => return Err("invalid confidence".to_string()),
+    };
+    let line = parts[7]
+        .parse::<usize>()
+        .map_err(|_| "invalid line number".to_string())?;
+    Ok(Finding {
+        fingerprint: hex_decode_utf8(parts[0])?,
+        rule_id: hex_decode_utf8(parts[1])?,
+        category,
+        severity,
+        confidence,
+        title: hex_decode_utf8(parts[5])?,
+        file: hex_decode_utf8(parts[6])?,
+        line,
+        evidence: hex_decode_utf8(parts[8])?,
+        remediation: hex_decode_utf8(parts[9])?,
+    })
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode_utf8(s: &str) -> Result<String, String> {
+    if !s.len().is_multiple_of(2) {
+        return Err("odd-length hex string".to_string());
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for i in (0..bytes.len()).step_by(2) {
+        let hi = from_hex_digit(bytes[i]).ok_or_else(|| "invalid hex digit".to_string())?;
+        let lo = from_hex_digit(bytes[i + 1]).ok_or_else(|| "invalid hex digit".to_string())?;
+        out.push((hi << 4) | lo);
+    }
+    String::from_utf8(out).map_err(|_| "invalid utf-8 in hex field".to_string())
+}
+
+fn from_hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -159,31 +324,46 @@ mod tests {
     use prism_core::now_unix_ms;
 
     #[test]
-    fn incremental_index_tracks_unchanged_and_rejects_tamper() {
-        let dir = std::env::temp_dir().join(format!("prism_idx_{}", now_unix_ms()));
+    fn incremental_index_preserves_findings_and_rejects_tamper() {
+        let dir = std::env::temp_dir().join(format!("prism_idx_v2_{}", now_unix_ms()));
         fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.rs");
         fs::write(&f, "fn main() {}\n").unwrap();
 
+        let sample_finding = Finding {
+            fingerprint: "fp-123".into(),
+            rule_id: "PRISM-TEST".into(),
+            category: Category::Sast,
+            severity: Severity::High,
+            confidence: Confidence::High,
+            title: "Line\twith\ncontrol chars".into(),
+            file: "a.rs".into(),
+            line: 7,
+            evidence: "eval(x)".into(),
+            remediation: "Remove eval".into(),
+        };
+
         let idx_path = dir.join("index.tsv");
-        let mut idx = IncrementalIndex::new("9.2.0", "full");
-        idx.record("a.rs", &f, 0);
+        let mut idx = IncrementalIndex::new("11.1.0", "full");
+        idx.record("a.rs", &f, vec![sample_finding.clone()]);
         idx.save(&idx_path).unwrap();
 
-        let loaded = IncrementalIndex::load_verified(&idx_path, "9.2.0", "full").unwrap();
-        assert!(loaded.is_unchanged("a.rs", &f));
+        let loaded = IncrementalIndex::load_verified(&idx_path, "11.1.0", "full").unwrap();
+        let cached = loaded.get_unchanged("a.rs", &f).unwrap();
+        assert_eq!(cached.findings, vec![sample_finding]);
         assert!(!loaded.is_unchanged("b.rs", &f));
 
-        // Modify file size -> no longer unchanged.
+        // Incompatible version rejected.
+        assert!(IncrementalIndex::load_verified(&idx_path, "9.2.0", "full").is_err());
+
+        // Modify file size -> invalidated.
         fs::write(&f, "fn main() { println!(\"changed\"); }\n").unwrap();
         assert!(!loaded.is_unchanged("a.rs", &f));
 
         // Tamper index -> rejected.
-        let bad = fs::read_to_string(&idx_path)
-            .unwrap()
-            .replace("a.rs", "x.rs");
+        let bad = fs::read_to_string(&idx_path).unwrap().replace("f\t", "z\t");
         fs::write(&idx_path, bad).unwrap();
-        assert!(IncrementalIndex::load_verified(&idx_path, "9.2.0", "full").is_err());
+        assert!(IncrementalIndex::load_verified(&idx_path, "11.1.0", "full").is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

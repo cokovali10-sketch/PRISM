@@ -356,22 +356,36 @@ pub fn scan_target_out_of_core(
 
     let mut to_scan = Vec::new();
     let mut streamed_findings = Vec::new();
+    let mut restored_findings = Vec::new();
+    let mut restored_files = 0usize;
     let mut streamed_count = 0usize;
+    let mut live_paths = std::collections::BTreeSet::new();
 
     for path in all_files {
+        // Never scan the active index or checkpoint file itself.
+        if opts.index_path.is_some_and(|ip| ip == path.as_path())
+            || opts.checkpoint_path.is_some_and(|cp| cp == path.as_path())
+        {
+            continue;
+        }
         let rel = path
             .strip_prefix(scan_root)
             .unwrap_or(&path)
             .display()
             .to_string();
+        live_paths.insert(rel.clone());
 
         if opts.resume && ckpt.completed_files.contains(&rel) {
             out_stats.files_skipped_checkpoint += 1;
             continue;
         }
-        if opts.index_path.is_some() && idx.is_unchanged(&rel, &path) {
-            out_stats.files_skipped_unchanged += 1;
-            continue;
+        if opts.index_path.is_some() {
+            if let Some(cached) = idx.get_unchanged(&rel, &path) {
+                restored_findings.extend(cached.findings.iter().cloned());
+                restored_files += 1;
+                out_stats.files_skipped_unchanged += 1;
+                continue;
+            }
         }
 
         let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -384,11 +398,11 @@ pub fn scan_target_out_of_core(
                 4 * 1024,
                 64 * 1024 * 1024,
             ) {
-                let fc = sr.findings.len();
-                streamed_findings.extend(sr.findings);
+                let f_vec = sr.findings;
+                streamed_findings.extend(f_vec.iter().cloned());
                 streamed_count += 1;
                 out_stats.files_streamed += 1;
-                idx.record(rel.clone(), &path, fc);
+                idx.record(rel.clone(), &path, f_vec);
                 ckpt.completed_files.insert(rel);
             }
             continue;
@@ -397,11 +411,14 @@ pub fn scan_target_out_of_core(
         to_scan.push(path);
     }
 
+    // Prune deleted files from index so stale findings never leak into warm reports.
+    idx.retain_paths(&live_paths);
+
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
         .min(8);
-    let (mut report, _) = scanner::scan_files_parallel(
+    let (report, _) = scanner::scan_files_parallel(
         scan_root,
         &to_scan,
         &categories,
@@ -410,9 +427,13 @@ pub fn scan_target_out_of_core(
         workers,
     );
 
-    let mut finding_counts = std::collections::HashMap::<String, usize>::new();
+    let mut per_file_findings =
+        std::collections::HashMap::<String, Vec<prism_core::Finding>>::new();
     for f in &report.findings {
-        *finding_counts.entry(f.file.clone()).or_insert(0) += 1;
+        per_file_findings
+            .entry(f.file.clone())
+            .or_default()
+            .push(f.clone());
     }
     for path in &to_scan {
         let rel = path
@@ -420,8 +441,8 @@ pub fn scan_target_out_of_core(
             .unwrap_or(path)
             .display()
             .to_string();
-        let fc = finding_counts.get(&rel).copied().unwrap_or(0);
-        idx.record(rel.clone(), path, fc);
+        let file_findings = per_file_findings.remove(&rel).unwrap_or_default();
+        idx.record(rel.clone(), path, file_findings);
         ckpt.completed_files.insert(rel);
     }
 
@@ -432,22 +453,36 @@ pub fn scan_target_out_of_core(
         let _ = ckpt.save(p);
     }
 
-    if !streamed_findings.is_empty() || streamed_count > 0 {
-        let mut all_findings = report.findings;
-        all_findings.extend(streamed_findings);
-        report = ScanReport::build(
-            target.display().to_string(),
-            opts.preset.to_string(),
-            report.summary.files_scanned + streamed_count,
-            start.elapsed().as_millis(),
-            all_findings,
-        );
-    } else {
-        report.target = target.display().to_string();
-        report.duration_ms = start.elapsed().as_millis();
+    let mut seen_fp = std::collections::HashSet::new();
+    let mut combined_findings = Vec::new();
+    for f in report
+        .findings
+        .into_iter()
+        .chain(streamed_findings)
+        .chain(restored_findings)
+    {
+        if seen_fp.insert(f.fingerprint.clone()) {
+            combined_findings.push(f);
+        }
     }
+    combined_findings.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
 
-    Ok((report, out_stats))
+    let total_files = report.summary.files_scanned + streamed_count + restored_files;
+    let final_report = ScanReport::build(
+        target.display().to_string(),
+        opts.preset.to_string(),
+        total_files,
+        start.elapsed().as_millis(),
+        combined_findings,
+    );
+
+    Ok((final_report, out_stats))
 }
 
 /// Check read-only whether a path inside `root` is tracked by Git.
