@@ -18,6 +18,16 @@ const CACHE_DIRS: &[&str] = &[
     ".ruff_cache",
     ".cache",
     "target",
+    ".gradle",
+    ".nuget",
+    ".cargo",
+    "site-packages",
+    ".venv",
+    "venv",
+    "Code Cache",
+    "GPUCache",
+    "Crashpad",
+    "Prefetch",
 ];
 
 /// Risk classification for a cleanup candidate.
@@ -102,6 +112,28 @@ impl StorageReport {
             self.duplicate_wasted_bytes,
             large_json.join(","),
             items_json.join(","),
+        )
+    }
+    /// Export a read-only Safe Cleanup Manifest (no file is ever modified or deleted).
+    pub fn cleanup_manifest_json(&self) -> String {
+        let safe_bytes: u64 = self
+            .items
+            .iter()
+            .filter(|i| i.risk == CleanupRisk::Safe)
+            .map(|i| i.bytes)
+            .sum();
+        let review_bytes: u64 = self
+            .items
+            .iter()
+            .filter(|i| i.risk == CleanupRisk::Review)
+            .map(|i| i.bytes)
+            .sum();
+        format!(
+            "{{\"read_only\":true,\"auto_delete\":false,\"safe_reclaimable_bytes\":{},\"review_reclaimable_bytes\":{},\"duplicate_wasted_bytes\":{},\"item_count\":{}}}",
+            safe_bytes,
+            review_bytes,
+            self.duplicate_wasted_bytes,
+            self.items.len()
         )
     }
 }

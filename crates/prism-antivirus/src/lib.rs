@@ -124,6 +124,94 @@ pub fn scan_yara_rules(
     hits
 }
 
+/// Per-section PE entropy summary (for packer / encrypted payload detection).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeSectionInfo {
+    pub name: String,
+    pub raw_size: u32,
+    pub entropy_bits: f64,
+    pub high_entropy_packed: bool,
+}
+
+/// Parse PE section headers and compute per-section Shannon entropy (read-only).
+pub fn analyze_pe_sections(bytes: &[u8]) -> Vec<PeSectionInfo> {
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return Vec::new();
+    }
+    let pe_off = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+    if pe_off + 24 > bytes.len() || &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
+        return Vec::new();
+    }
+    let num_sections = u16::from_le_bytes([bytes[pe_off + 6], bytes[pe_off + 7]]) as usize;
+    let opt_size = u16::from_le_bytes([bytes[pe_off + 20], bytes[pe_off + 21]]) as usize;
+    let sec_start = pe_off + 24 + opt_size;
+
+    let mut out = Vec::new();
+    for i in 0..num_sections.min(32) {
+        let off = sec_start + i * 40;
+        if off + 40 > bytes.len() {
+            break;
+        }
+        let name_end = bytes[off..off + 8]
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(8);
+        let name = String::from_utf8_lossy(&bytes[off..off + name_end]).to_string();
+        let raw_size = u32::from_le_bytes([
+            bytes[off + 16],
+            bytes[off + 17],
+            bytes[off + 18],
+            bytes[off + 19],
+        ]);
+        let raw_ptr = u32::from_le_bytes([
+            bytes[off + 20],
+            bytes[off + 21],
+            bytes[off + 22],
+            bytes[off + 23],
+        ]) as usize;
+        let end = raw_ptr.saturating_add(raw_size as usize).min(bytes.len());
+        let entropy = if raw_ptr < end && raw_size > 0 {
+            shannon_entropy(&bytes[raw_ptr..end])
+        } else {
+            0.0
+        };
+        out.push(PeSectionInfo {
+            name,
+            raw_size,
+            entropy_bits: entropy,
+            high_entropy_packed: raw_size >= 256 && entropy >= 7.2,
+        });
+    }
+    out
+}
+
+/// Detect disguised executables whose file extension claims to be a document/image.
+pub fn has_extension_mismatch(path: &Path, format: BinaryFormat) -> bool {
+    if format == BinaryFormat::Unknown {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "pdf"
+            | "jpg"
+            | "jpeg"
+            | "png"
+            | "gif"
+            | "txt"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "mp3"
+            | "mp4"
+    )
+}
+
 /// Complete static antivirus intelligence report for a single file.
 #[derive(Debug, Clone)]
 pub struct AvReport {
@@ -290,6 +378,37 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
             verdict = Verdict::ConfirmedDetection;
         } else if verdict != Verdict::ConfirmedDetection {
             verdict = Verdict::Suspicious;
+        }
+    }
+
+    if has_extension_mismatch(Path::new(label), header.format) {
+        matches.push((
+            "AV-EXT-MISMATCH".to_string(),
+            "suspicious".to_string(),
+            format!(
+                "Executable binary ({}) disguised with non-executable extension",
+                header.format.as_str()
+            ),
+        ));
+        if verdict != Verdict::ConfirmedDetection {
+            verdict = Verdict::Suspicious;
+        }
+    }
+
+    if header.format == BinaryFormat::Pe {
+        let packed_sections: Vec<String> = analyze_pe_sections(sample)
+            .into_iter()
+            .filter(|s| s.high_entropy_packed)
+            .map(|s| format!("{} ({:.2}b)", s.name, s.entropy_bits))
+            .collect();
+        if !packed_sections.is_empty() {
+            notes.push(format!(
+                "High-entropy PE section(s) detected (possible packer/encryption): {}",
+                packed_sections.join(", ")
+            ));
+            if verdict == Verdict::CleanAccordingToAvailableEngines {
+                verdict = Verdict::HeuristicDetection;
+            }
         }
     }
 

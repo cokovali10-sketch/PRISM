@@ -1,5 +1,11 @@
 # Changelog
 
+## [10.0.0] - 2026-12-27
+### Added (Deep AV & Smart Cache Catalog)
+- **PE per-section Shannon entropy analyzer** (`analyze_pe_sections` in `prism-antivirus`): detects high-entropy packed/encrypted sections (≥ 7.2 bits/byte) across PE32/PE32+ binaries.
+- **Disguised executable detector** (`has_extension_mismatch`): flags PE/ELF/Mach-O files masquerading as `.pdf`, `.jpg`, `.png`, `.docx`, `.txt`, `.mp3`, etc.
+- **Expanded Smart Cache Catalog** (`crates/prism-engine/src/storage.rs`): adds `.gradle`, `.nuget`, `.cargo`, `site-packages`, `.venv`, `Code Cache`, `GPUCache`, `Crashpad`, `Prefetch`, plus read-only `cleanup_manifest_json()` preview (`auto_delete: false`).
+
 ## [9.3.0] - 2026-12-27
 ### Added (Zero-Dep Archive Inspector)
 - **Read-only archive scanning** (`crates/prism-engine/src/archive.rs`): inspects `.zip` and `.tar` files **without extracting to disk**.
