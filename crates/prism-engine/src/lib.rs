@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod checkpoint;
+pub mod cross_layer;
 pub mod index;
 pub mod intelligence;
 pub mod limits;

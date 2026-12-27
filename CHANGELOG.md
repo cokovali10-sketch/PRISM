@@ -1,5 +1,9 @@
 # Changelog
 
+## [11.0.0] - 2026-12-27
+### Added (Cross-Layer Correlation Graph)
+- **Cross-Layer Correlation Engine** (`crates/prism-engine/src/cross_layer.rs`): unifies signals across **source** (secrets/SAST/AI safety), **architecture** (dependency cycles & high fan-out hubs), **storage** (cache bloat & duplicate groups), and **archive** anomalies with honest relation labels (`strong_correlation`, `possible_relation`).
+
 ## [10.1.0] - 2026-12-27
 ### Added (Inter-procedural C/C++ Call-Graph Taint)
 - **Cross-file C Call Graph** (`crates/prism-c-audit/src/callgraph.rs`): indexes function definitions and call edges across `.c`/`.h` files, identifies untrusted source functions (`copy_from_user`, `getenv`, `fgets`, `read`, `recv`) and sink functions (`malloc`, `realloc`, `memcpy`, `system`, `strcpy`, etc.), and finds multi-hop inter-procedural taint paths via BFS (`source_fn -> ... -> sink_fn`).
