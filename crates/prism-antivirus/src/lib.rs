@@ -7,6 +7,7 @@
 //! - Explicit verdict taxonomy that never equates "no detection" with "guaranteed safe".
 
 pub mod engines;
+pub mod java_class;
 
 use prism_core::json_escape;
 use prism_math::{shannon_entropy, sliding_entropy};
@@ -212,6 +213,62 @@ pub fn has_extension_mismatch(path: &Path, format: BinaryFormat) -> bool {
     )
 }
 
+/// Parse ELF64 little-endian section headers and compute per-section Shannon entropy.
+pub fn analyze_elf64_sections(bytes: &[u8]) -> Vec<PeSectionInfo> {
+    if bytes.len() < 64 || &bytes[0..4] != b"\x7fELF" || bytes[4] != 2 || bytes[5] != 1 {
+        return Vec::new();
+    }
+    let shoff = u64::from_le_bytes([
+        bytes[40], bytes[41], bytes[42], bytes[43], bytes[44], bytes[45], bytes[46], bytes[47],
+    ]) as usize;
+    let shentsize = u16::from_le_bytes([bytes[58], bytes[59]]) as usize;
+    let shnum = u16::from_le_bytes([bytes[60], bytes[61]]) as usize;
+    if shoff == 0 || shentsize < 64 || shnum == 0 {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    for i in 0..shnum.min(64) {
+        let off = shoff.saturating_add(i.saturating_mul(shentsize));
+        if off + 64 > bytes.len() {
+            break;
+        }
+        let sec_offset = u64::from_le_bytes([
+            bytes[off + 24],
+            bytes[off + 25],
+            bytes[off + 26],
+            bytes[off + 27],
+            bytes[off + 28],
+            bytes[off + 29],
+            bytes[off + 30],
+            bytes[off + 31],
+        ]) as usize;
+        let sec_size = u64::from_le_bytes([
+            bytes[off + 32],
+            bytes[off + 33],
+            bytes[off + 34],
+            bytes[off + 35],
+            bytes[off + 36],
+            bytes[off + 37],
+            bytes[off + 38],
+            bytes[off + 39],
+        ]) as usize;
+        let end = sec_offset.saturating_add(sec_size).min(bytes.len());
+        let entropy = if sec_offset < end && sec_size > 0 {
+            shannon_entropy(&bytes[sec_offset..end])
+        } else {
+            0.0
+        };
+        out.push(PeSectionInfo {
+            name: format!("section_{}", i),
+            raw_size: sec_size.min(u32::MAX as usize) as u32,
+            entropy_bits: entropy,
+            high_entropy_packed: sec_size >= 256 && entropy >= 7.2,
+        });
+    }
+    out
+}
+
 /// Complete static antivirus intelligence report for a single file.
 #[derive(Debug, Clone)]
 pub struct AvReport {
@@ -408,6 +465,46 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
             ));
             if verdict == Verdict::CleanAccordingToAvailableEngines {
                 verdict = Verdict::HeuristicDetection;
+            }
+        }
+    }
+
+    if header.format == BinaryFormat::Elf {
+        let packed_elf: Vec<String> = analyze_elf64_sections(sample)
+            .into_iter()
+            .filter(|s| s.high_entropy_packed)
+            .map(|s| format!("{} ({:.2}b)", s.name, s.entropy_bits))
+            .collect();
+        if !packed_elf.is_empty() {
+            notes.push(format!(
+                "High-entropy ELF64 section(s) detected (possible packer/encryption): {}",
+                packed_elf.join(", ")
+            ));
+            if verdict == Verdict::CleanAccordingToAvailableEngines {
+                verdict = Verdict::HeuristicDetection;
+            }
+        }
+    }
+
+    // Check JVM `.class` files (distinguish Java class version >= 45 from Mach-O Fat header).
+    if sample.len() >= 10 && &sample[0..4] == b"\xCA\xFE\xBA\xBE" {
+        let major = u16::from_be_bytes([sample[6], sample[7]]);
+        if (45..=75).contains(&major) {
+            if let Some(jrep) = java_class::inspect_java_class(sample) {
+                notes.push(format!(
+                    "JVM bytecode detected: {} (major {}, {} UTF-8 constant-pool entries)",
+                    jrep.java_release, jrep.major_version, jrep.utf8_strings
+                ));
+                for api in jrep.suspicious_apis {
+                    matches.push((
+                        "AV-JVM-RISKY-API".to_string(),
+                        "suspicious".to_string(),
+                        api,
+                    ));
+                    if verdict != Verdict::ConfirmedDetection {
+                        verdict = Verdict::Suspicious;
+                    }
+                }
             }
         }
     }

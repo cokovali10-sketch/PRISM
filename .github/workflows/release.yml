@@ -1,37 +1,42 @@
-name: Release
+name: Release Binaries
 
 on:
   push:
     tags:
-      - "v*"
+      - 'v*'
 
 permissions:
   contents: write
 
 jobs:
   build:
+    name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            ext: ""
+            bin: target/release/prism
+            asset: prism-linux-x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            ext: ".exe"
+            bin: target/release/prism.exe
+            asset: prism-windows-x86_64.exe
           - os: macos-latest
             target: aarch64-apple-darwin
-            ext: ""
+            bin: target/release/prism
+            asset: prism-macos-arm64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - run: cargo build --release --bin prism --target ${{ matrix.target }}
-      - name: Stage artifact
+      - name: Build release binary
+        run: cargo build --release --bin prism
+      - name: Rename artifact
         shell: bash
-        run: cp "target/${{ matrix.target }}/release/prism${{ matrix.ext }}" "prism-${{ matrix.target }}${{ matrix.ext }}"
-      - uses: softprops/action-gh-release@v2
+        run: cp "${{ matrix.bin }}" "${{ matrix.asset }}"
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          files: "prism-${{ matrix.target }}${{ matrix.ext }}"
+          files: ${{ matrix.asset }}

@@ -1,5 +1,11 @@
 # Changelog
 
+## [12.0.0] - 2026-12-29
+### Added (Universal Static Inspection & 3-OS Releases)
+- **JVM `.class` static inspector** (`crates/prism-antivirus/src/java_class.rs`): read-only `0xCAFEBABE` constant-pool parser (zero execution, zero dependencies) detecting Java release version and risky API references (`Runtime`, `ProcessBuilder`, `ObjectInputStream`, `ScriptEngine`, `URLClassLoader`, `defineClass`, `Cipher`).
+- **ELF64 section entropy analyzer** (`analyze_elf64_sections` in `prism-antivirus`): detects high-entropy packed/encrypted ELF64 sections (≥ 7.2 bits/byte), bringing ELF64 to parity with PE32/PE32+.
+- **Automated 3-OS GitHub Releases workflow** (`.github/workflows/release.yml`): builds and uploads `prism-linux-x86_64`, `prism-windows-x86_64.exe`, and `prism-macos-arm64` on every `v*` tag push.
+
 ## [11.2.0] - 2026-12-29
 ### Added (Adoption, DX & Shareability)
 - **Standalone offline HTML report** (`prism scan --format html`): Glassmorphism dark report with XSS-safe `html_escape()` and zero external CDN assets (`ScanReport::to_html`).
