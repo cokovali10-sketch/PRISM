@@ -1,5 +1,10 @@
 # Changelog
 
+## [12.3.0] - 2026-12-29
+### Added & Improved (Safe Remediation Preview & Commit-Attributed Git Scan)
+- **`prism fix [path] [--json]`**: strictly read-only remediation preview (`auto_applied: false`) mapping common security findings (`PRISM-DB-NO-TLS`, `PRISM-DB-MONGO-NOTLS`, `PRISM-SAST-TLS`, `PRISM-SAST-SHELL`, `PRISM-CFG-DEBUG`, `PRISM-SAST-CORS`, `PRISM-SAST-WEAK-HASH`, `PRISM-CFG-ENV`) to concrete fixes.
+- **Upgraded `prism git-scan`**: now powered by `prism_engine::git_history::scan_repo_history()` with exact commit hash, file path, deduplication, and secret redaction.
+
 ## [12.2.0] - 2026-12-29
 ### Added (UTF-16LE Wide Strings & Git History Patch Scanner)
 - **UTF-16LE string extraction** (`extract_utf16le_strings` in `crates/prism-antivirus/src/strings.rs`): catches Windows PE persistence paths and PowerShell commands stored as wide strings.

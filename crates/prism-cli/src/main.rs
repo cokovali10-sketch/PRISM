@@ -6,7 +6,7 @@ use prism_analyzers::db::inspect_sqlite_file;
 use prism_analyzers::eval::{evaluate_builtin_corpus, evaluate_per_rule};
 use prism_analyzers::logs::analyze_log_file;
 use prism_analyzers::sca::{load_advisories_file, match_advisories, scan_lockfiles};
-use prism_analyzers::{analyze_file, analyzers_to_json, builtin_analyzers};
+use prism_analyzers::{analyzers_to_json, builtin_analyzers};
 use prism_antivirus::engines::detect_external_engines;
 use prism_antivirus::scan_file_static;
 use prism_c_audit::audit_c_path;
@@ -51,6 +51,7 @@ fn main() -> ExitCode {
         }
         "scan" => cmd_scan(&args[1..]),
         "init" => cmd_init(&args[1..]),
+        "fix" => cmd_fix(&args[1..]),
         "badge" => cmd_badge(&args[1..]),
         "suite" => cmd_suite(&args[1..]),
         "self-audit" => cmd_self_audit(&args[1..]),
@@ -91,6 +92,7 @@ fn print_help() {
 USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md|html] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
     prism init [path] [--force]                           Create prism.toml and GitHub Actions CI workflow\n\
+    prism fix [path] [--json]                             Preview safe read-only remediation suggestions (no writes)\n\
     prism badge [path] [--out prism-badge.svg]            Generate README security SVG badge\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
     prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
@@ -176,6 +178,74 @@ fn cmd_init(args: &[String]) -> ExitCode {
             println!("Created {}", c);
         }
         println!("Next: run `prism scan . --format html > report.html` or `prism suite all .`");
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_fix(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let as_json = args.iter().any(|a| a == "--json");
+    let report = match scan_target(Path::new(target), "full", None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("fix preview failed: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+
+    let mut suggestions = Vec::new();
+    for f in &report.findings {
+        let patch = match f.rule_id.as_str() {
+            "PRISM-DB-NO-TLS" => Some("Replace `sslmode=disable` with `sslmode=require` (or `verify-full`)."),
+            "PRISM-DB-MONGO-NOTLS" => Some("Replace `tls=false` with `tls=true`."),
+            "PRISM-SAST-TLS" => Some("Replace `verify=False` with `verify=True` (or pass a CA bundle path)."),
+            "PRISM-SAST-SHELL" => Some("Pass an argv list `[cmd, arg1, ...]` with `shell=False` instead of `shell=True`."),
+            "PRISM-CFG-DEBUG" => Some("Set `debug=False` (or drive from environment variable `DEBUG=0` in production)."),
+            "PRISM-SAST-CORS" => Some("Replace wildcard `Access-Control-Allow-Origin: *` with explicit trusted origin(s)."),
+            "PRISM-SAST-WEAK-HASH" => Some("Replace MD5/SHA-1 with SHA-256 or BLAKE3 (or Argon2/scrypt for passwords)."),
+            "PRISM-CFG-ENV" => Some("Remove `.env` from git tracking (`git rm --cached .env`) and keep it in `.gitignore`."),
+            _ => None,
+        };
+        if let Some(hint) = patch {
+            suggestions.push((f.file.clone(), f.line, f.rule_id.clone(), hint));
+        }
+    }
+
+    if as_json {
+        let items: Vec<String> = suggestions
+            .iter()
+            .map(|(file, line, rule, hint)| {
+                format!(
+                    "{{\"file\":\"{}\",\"line\":{},\"rule_id\":\"{}\",\"suggestion\":\"{}\"}}",
+                    json_escape(file),
+                    line,
+                    json_escape(rule),
+                    json_escape(hint)
+                )
+            })
+            .collect();
+        println!(
+            "{{\"target\":\"{}\",\"read_only\":true,\"auto_applied\":false,\"suggestion_count\":{},\"suggestions\":[{}]}}",
+            json_escape(target),
+            suggestions.len(),
+            items.join(",")
+        );
+    } else {
+        println!(
+            "PRISM Remediation Preview (read-only, auto_applied=false) | target={} | {} actionable suggestion(s)",
+            target,
+            suggestions.len()
+        );
+        for (file, line, rule, hint) in &suggestions {
+            println!("  [{}] {}:{} -> {}", rule, file, line, hint);
+        }
+        if suggestions.is_empty() {
+            println!("  No automated remediation templates matched the current findings.");
+        }
     }
     ExitCode::SUCCESS
 }
@@ -1817,46 +1887,35 @@ fn cmd_git_scan(args: &[String]) -> ExitCode {
         .filter(|s| !s.starts_with("--"))
         .map(String::as_str)
         .unwrap_or(".");
-    let limit = flag_value(args, "--limit").unwrap_or("50");
-    let out = match Command::new("git")
-        .args(["-C", target, "log", "-n", limit, "-p", "--no-color"])
-        .output()
-    {
-        Ok(o) => o,
+    let limit = flag_value(args, "--limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(50);
+    let hits = match prism_engine::git_history::scan_repo_history(Path::new(target), limit) {
+        Ok(h) => h,
         Err(e) => {
-            eprintln!("Failed to run git log: {}", e);
+            eprintln!("{}", e);
             return ExitCode::from(1);
         }
     };
-    if !out.status.success() {
-        eprintln!("git log failed in {}", target);
-        return ExitCode::from(1);
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let cats: HashSet<Category> = [Category::Secrets].into_iter().collect();
-    let added_lines: String = text
-        .lines()
-        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-        .map(|l| &l[1..])
-        .collect::<Vec<_>>()
-        .join("\n");
-    let findings = analyze_file("git-history", &added_lines, &cats);
     println!(
         "PRISM Git History Scan (last {} commits in {}): {} finding(s)",
         limit,
         target,
-        findings.len()
+        hits.len()
     );
-    for f in &findings {
+    for h in &hits {
+        let short_commit: String = h.commit.chars().take(8).collect();
         println!(
-            "  [{}] {} — {} | {}",
-            f.severity.as_str().to_uppercase(),
-            f.rule_id,
-            f.title,
-            f.evidence
+            "  [{}] commit={} {} {} — {} | {}",
+            h.finding.severity.as_str().to_uppercase(),
+            short_commit,
+            h.finding.rule_id,
+            h.finding.file,
+            h.finding.title,
+            h.finding.evidence
         );
     }
-    if findings.is_empty() {
+    if hits.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
