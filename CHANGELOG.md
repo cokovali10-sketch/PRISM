@@ -1,5 +1,10 @@
 # Changelog
 
+## [12.2.0] - 2026-12-29
+### Added (UTF-16LE Wide Strings & Git History Patch Scanner)
+- **UTF-16LE string extraction** (`extract_utf16le_strings` in `crates/prism-antivirus/src/strings.rs`): catches Windows PE persistence paths and PowerShell commands stored as wide strings.
+- **Git history unified-diff scanner** (`crates/prism-engine/src/git_history.rs`): read-only `git log -n <limit> -p` added-line secret audit with commit attribution, deduplication, and automatic redaction.
+
 ## [12.1.0] - 2026-12-29
 ### Added (Binary String Intelligence)
 - **Binary printable ASCII string intelligence** (`crates/prism-antivirus/src/strings.rs`): bounded read-only extraction and indicator matching inside PE/ELF/Mach-O executables (persistence `CurrentVersion\Run`, `schtasks /create`, PowerShell dynamic execution, redacted embedded PEM/AWS keys).

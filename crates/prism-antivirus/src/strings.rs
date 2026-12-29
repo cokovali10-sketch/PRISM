@@ -44,9 +44,43 @@ pub fn extract_ascii_strings(bytes: &[u8]) -> Vec<String> {
     out
 }
 
-/// Scan extracted binary strings for suspicious execution, persistence, or embedded secrets.
+/// Extract printable UTF-16LE wide strings (common in Windows PE binaries).
+pub fn extract_utf16le_strings(bytes: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    let mut i = 0usize;
+
+    while i + 1 < bytes.len() {
+        let lo = bytes[i];
+        let hi = bytes[i + 1];
+        if hi == 0 && (0x20..=0x7e).contains(&lo) {
+            cur.push(lo);
+            i += 2;
+        } else {
+            if cur.len() >= MIN_STR_LEN {
+                if let Ok(s) = String::from_utf8(std::mem::take(&mut cur)) {
+                    out.push(s);
+                    if out.len() >= MAX_STRINGS {
+                        return out;
+                    }
+                }
+            }
+            cur.clear();
+            i += if hi == 0 && lo == 0 { 2 } else { 1 };
+        }
+    }
+    if cur.len() >= MIN_STR_LEN && out.len() < MAX_STRINGS {
+        if let Ok(s) = String::from_utf8(cur) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Scan extracted ASCII and UTF-16LE binary strings for suspicious indicators.
 pub fn scan_binary_strings(bytes: &[u8]) -> Vec<StringIndicator> {
-    let strings = extract_ascii_strings(bytes);
+    let mut strings = extract_ascii_strings(bytes);
+    strings.extend(extract_utf16le_strings(bytes));
     let mut hits = Vec::new();
     let mut seen_rules = std::collections::HashSet::new();
 
@@ -150,5 +184,15 @@ mod tests {
         let aws = hits.iter().find(|h| h.rule_id == "AV-STR-AWS-KEY").unwrap();
         assert!(aws.snippet.contains("AKIA***"));
         assert!(!aws.snippet.contains("9B8C7D6E"));
+    }
+
+    #[test]
+    fn extracts_utf16le_powershell_indicator() {
+        let wide: Vec<u8> = "powershell -EncodedCommand"
+            .bytes()
+            .flat_map(|b| [b, 0x00])
+            .collect();
+        let hits = scan_binary_strings(&wide);
+        assert!(hits.iter().any(|h| h.rule_id == "AV-STR-PS-EXEC"));
     }
 }
