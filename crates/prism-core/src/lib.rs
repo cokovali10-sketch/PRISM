@@ -375,6 +375,105 @@ impl ScanReport {
         }
         out
     }
+
+    /// Render a standalone, offline, XSS-safe Glassmorphism HTML report.
+    pub fn to_html(&self, version: &str) -> String {
+        let mut rows = String::new();
+        for f in &self.findings {
+            let sev = f.severity.as_str();
+            rows.push_str(&format!(
+                "<tr><td><span class=\"pill {sev}\">{}</span></td><td>{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}:{}</td><td>{}</td><td class=\"mono ev\">{}</td></tr>\n",
+                sev.to_uppercase(),
+                html_escape(f.category.as_str()),
+                html_escape(&f.rule_id),
+                html_escape(&f.file),
+                f.line,
+                html_escape(&f.title),
+                html_escape(&f.evidence.chars().take(120).collect::<String>()),
+            ));
+        }
+        if rows.is_empty() {
+            rows.push_str("<tr><td colspan=\"6\" class=\"empty\">No findings reported by enabled analyzers. (Zero findings does not prove absence of unknown vulnerabilities.)</td></tr>");
+        }
+        format!(
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>PRISM v{ver} Report — {tgt}</title><style>\
+            :root{{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}}\
+            body{{margin:0;min-height:100vh;background:radial-gradient(circle at 15% 15%,#1e293b,#090d16 55%);color:#e2e8f0;padding:32px 20px}}\
+            .wrap{{max-width:1180px;margin:0 auto}}\
+            .glass{{background:rgba(255,255,255,.05);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:20px 24px;margin-bottom:18px}}\
+            h1{{margin:0 0 6px;font-size:24px;letter-spacing:.3px}}.sub{{color:#94a3b8;font-size:13px}}\
+            .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-top:16px}}\
+            .card{{background:rgba(15,23,42,.55);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px}}\
+            .lbl{{font-size:11px;text-transform:uppercase;color:#94a3b8;letter-spacing:.8px}}.val{{font-size:26px;font-weight:700;margin-top:4px}}\
+            .A{{color:#34d399}}.B{{color:#60a5fa}}.C{{color:#fbbf24}}.D,.F{{color:#f87171}}\
+            table{{width:100%;border-collapse:collapse;font-size:13px}}th,td{{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.08);vertical-align:top}}\
+            th{{color:#94a3b8;font-weight:600;font-size:11px;text-transform:uppercase}}.mono{{font-family:ui-monospace,Consolas,monospace;font-size:12px}}.ev{{color:#cbd5e1;max-width:260px;word-break:break-all}}\
+            .pill{{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}}.critical{{background:#7f1d1d;color:#fecaca}}.high{{background:#7c2d12;color:#fed7aa}}.medium{{background:#713f12;color:#fef08a}}.low{{background:#1e3a8a;color:#bfdbfe}}.info{{background:#334155;color:#cbd5e1}}\
+            .empty{{text-align:center;color:#94a3b8;padding:28px}}\
+            </style></head><body><div class=\"wrap\">\
+            <div class=\"glass\"><h1>PRISM v{ver} Diagnostic Report</h1><div class=\"sub\">Target: <span class=\"mono\">{tgt}</span> · Preset: {preset} · {files} files · {ms} ms</div>\
+            <div class=\"grid\">\
+            <div class=\"card\"><div class=\"lbl\">Security Score</div><div class=\"val {sg}\">{ss}/100 ({sg})</div></div>\
+            <div class=\"card\"><div class=\"lbl\">Quality Score</div><div class=\"val {qg}\">{qs}/100 ({qg})</div></div>\
+            <div class=\"card\"><div class=\"lbl\">Combined</div><div class=\"val {cg}\">{cs}/100 ({cg})</div></div>\
+            <div class=\"card\"><div class=\"lbl\">Findings</div><div class=\"val\">{tot}</div></div>\
+            </div></div>\
+            <div class=\"glass\" style=\"overflow-x:auto\"><table><thead><tr><th>Severity</th><th>Category</th><th>Rule</th><th>Location</th><th>Title</th><th>Evidence</th></tr></thead><tbody>{rows}</tbody></table></div>\
+            <div class=\"sub\" style=\"text-align:center\">Generated locally by PRISM v{ver} · Zero external dependencies · Offline report</div>\
+            </div></body></html>",
+            ver = html_escape(version),
+            tgt = html_escape(&self.target),
+            preset = html_escape(&self.preset),
+            files = self.summary.files_scanned,
+            ms = self.duration_ms,
+            ss = self.summary.security_score,
+            sg = self.summary.security_grade,
+            qs = self.summary.quality_score,
+            qg = self.summary.quality_grade,
+            cs = self.summary.score,
+            cg = self.summary.grade,
+            tot = self.summary.total_findings,
+            rows = rows,
+        )
+    }
+
+    /// Generate a crisp shields-style vector SVG badge for READMEs.
+    pub fn to_svg_badge(&self) -> String {
+        let color = match self.summary.security_grade {
+            'A' => "#22c55e",
+            'B' => "#3b82f6",
+            'C' => "#eab308",
+            _ => "#ef4444",
+        };
+        let right = format!(
+            "sec {} ({}/100)",
+            self.summary.security_grade, self.summary.security_score
+        );
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"196\" height=\"22\" role=\"img\" aria-label=\"PRISM: {right}\">\
+            <linearGradient id=\"g\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".15\"/><stop offset=\"1\" stop-opacity=\".1\"/></linearGradient>\
+            <clipPath id=\"r\"><rect width=\"196\" height=\"22\" rx=\"4\" fill=\"#fff\"/></clipPath>\
+            <g clip-path=\"url(#r)\"><rect width=\"62\" height=\"22\" fill=\"#0f172a\"/><rect x=\"62\" width=\"134\" height=\"22\" fill=\"{color}\"/><rect width=\"196\" height=\"22\" fill=\"url(#g)\"/></g>\
+            <g fill=\"#fff\" text-anchor=\"middle\" font-family=\"Verdana,Geneva,sans-serif\" font-size=\"11\" font-weight=\"600\">\
+            <text x=\"31\" y=\"15\">PRISM</text><text x=\"129\" y=\"15\">{right}</text></g></svg>"
+        )
+    }
+}
+
+/// Escape special HTML characters to prevent XSS in generated reports.
+pub fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Deterministic short fingerprint for baseline matching (FNV-1a 64-bit).

@@ -1,5 +1,12 @@
 # Changelog
 
+## [11.2.0] - 2026-12-29
+### Added (Adoption, DX & Shareability)
+- **Standalone offline HTML report** (`prism scan --format html`): Glassmorphism dark report with XSS-safe `html_escape()` and zero external CDN assets (`ScanReport::to_html`).
+- **One-command onboarding** (`prism init [path] [--force]`): generates `prism.toml` and `.github/workflows/prism.yml` (GitHub Actions CI with SARIF upload).
+- **Live README SVG badge** (`prism badge [path] [--out prism-badge.svg]`): shields-style vector badge showing live Security Score & Grade (`ScanReport::to_svg_badge`).
+- **Complete `README.md` rewrite** synced from `v8.1.0` to `v11.2.0` with 10-second Quick Start, comparison table, 20 MCP tools, and honest limitations.
+
 ## [11.1.0] - 2026-12-27
 ### Fixed & Verified (Incremental Intelligence & Verification)
 - **Exact incremental scan correctness** (`crates/prism-engine/src/index.rs`, `crates/prism-engine/src/lib.rs`, `crates/prism-engine/tests/incremental.rs`):

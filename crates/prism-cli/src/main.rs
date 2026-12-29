@@ -50,6 +50,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "scan" => cmd_scan(&args[1..]),
+        "init" => cmd_init(&args[1..]),
+        "badge" => cmd_badge(&args[1..]),
         "suite" => cmd_suite(&args[1..]),
         "self-audit" => cmd_self_audit(&args[1..]),
         "sca" => cmd_sca(&args[1..]),
@@ -87,7 +89,9 @@ fn print_help() {
     println!(
         "PRISM {} — One scanner. Every target. Zero blind spots.\n\n\
 USAGE:\n\
-    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
+    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md|html] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
+    prism init [path] [--force]                           Create prism.toml and GitHub Actions CI workflow\n\
+    prism badge [path] [--out prism-badge.svg]            Generate README security SVG badge\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
     prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
     prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
@@ -117,6 +121,90 @@ USAGE:\n\
     prism version\n",
         VERSION
     );
+}
+
+fn cmd_init(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let force = args.iter().any(|a| a == "--force");
+    let root = Path::new(target);
+
+    let toml_path = root.join("prism.toml");
+    let toml_body = "# PRISM configuration\npreset = \"full\"\nexclude_tests = false\nmax_file_bytes = 2097152\nignore = [\"docs\", \"target\", \"node_modules\"]\n";
+    let mut created = Vec::new();
+
+    if !toml_path.exists() || force {
+        if let Err(e) = fs::write(&toml_path, toml_body) {
+            eprintln!("failed to write prism.toml: {}", e);
+            return ExitCode::from(1);
+        }
+        created.push(toml_path.display().to_string());
+    } else {
+        println!(
+            "Skipped existing {} (pass --force to overwrite)",
+            toml_path.display()
+        );
+    }
+
+    let wf_dir = root.join(".github").join("workflows");
+    let wf_path = wf_dir.join("prism.yml");
+    let wf_body = "name: PRISM Security & Quality\n\non:\n  push:\n    branches: [ main, master ]\n  pull_request:\n\npermissions:\n  contents: read\n  security-events: write\n\njobs:\n  prism-scan:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: dtolnay/rust-toolchain@stable\n      - name: Build PRISM\n        run: cargo build --release --bin prism\n      - name: Run PRISM scan (SARIF)\n        run: ./target/release/prism scan . --format sarif > prism.sarif\n      - name: Upload SARIF\n        uses: github/codeql-action/upload-sarif@v3\n        with:\n          sarif_file: prism.sarif\n";
+    if !wf_path.exists() || force {
+        if let Err(e) = fs::create_dir_all(&wf_dir) {
+            eprintln!("failed to create workflow dir: {}", e);
+            return ExitCode::from(1);
+        }
+        if let Err(e) = fs::write(&wf_path, wf_body) {
+            eprintln!("failed to write prism.yml: {}", e);
+            return ExitCode::from(1);
+        }
+        created.push(wf_path.display().to_string());
+    } else {
+        println!(
+            "Skipped existing {} (pass --force to overwrite)",
+            wf_path.display()
+        );
+    }
+
+    if created.is_empty() {
+        println!("Nothing to create; PRISM is already initialized.");
+    } else {
+        for c in created {
+            println!("Created {}", c);
+        }
+        println!("Next: run `prism scan . --format html > report.html` or `prism suite all .`");
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_badge(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let out_path = flag_value(args, "--out").unwrap_or("prism-badge.svg");
+    let report = match scan_target(Path::new(target), "security", None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("badge scan failed: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let svg = report.to_svg_badge();
+    if let Err(e) = fs::write(out_path, svg) {
+        eprintln!("failed to write badge {}: {}", out_path, e);
+        return ExitCode::from(1);
+    }
+    println!(
+        "Wrote {} (security={}/100 grade={})",
+        out_path, report.summary.security_score, report.summary.security_grade
+    );
+    println!("Markdown: ![PRISM Security]({})", out_path);
+    ExitCode::SUCCESS
 }
 
 fn cmd_archive(args: &[String]) -> ExitCode {
@@ -431,6 +519,7 @@ fn cmd_scan(args: &[String]) -> ExitCode {
         "json" => println!("{}", report.to_json()),
         "sarif" => println!("{}", report.to_sarif(VERSION)),
         "md" | "markdown" => print!("{}", report.to_markdown()),
+        "html" => println!("{}", report.to_html(VERSION)),
         _ => {
             println!(
                 "PRISM v{} | target={} | preset={} | security={}/100 ({}) | quality={}/100 ({}) | combined={}/100 ({}) | files={} | findings={} | {}ms",
