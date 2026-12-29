@@ -1,5 +1,9 @@
 # Changelog
 
+## [12.1.0] - 2026-12-29
+### Added (Binary String Intelligence)
+- **Binary printable ASCII string intelligence** (`crates/prism-antivirus/src/strings.rs`): bounded read-only extraction and indicator matching inside PE/ELF/Mach-O executables (persistence `CurrentVersion\Run`, `schtasks /create`, PowerShell dynamic execution, redacted embedded PEM/AWS keys).
+
 ## [12.0.0] - 2026-12-29
 ### Added (Universal Static Inspection & 3-OS Releases)
 - **JVM `.class` static inspector** (`crates/prism-antivirus/src/java_class.rs`): read-only `0xCAFEBABE` constant-pool parser (zero execution, zero dependencies) detecting Java release version and risky API references (`Runtime`, `ProcessBuilder`, `ObjectInputStream`, `ScriptEngine`, `URLClassLoader`, `defineClass`, `Cipher`).

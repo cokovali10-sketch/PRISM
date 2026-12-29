@@ -8,6 +8,7 @@
 
 pub mod engines;
 pub mod java_class;
+pub mod strings;
 
 use prism_core::json_escape;
 use prism_math::{shannon_entropy, sliding_entropy};
@@ -505,6 +506,19 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
                         verdict = Verdict::Suspicious;
                     }
                 }
+            }
+        }
+    }
+
+    if header.format != BinaryFormat::Unknown {
+        for ind in strings::scan_binary_strings(sample) {
+            matches.push((
+                ind.rule_id.to_string(),
+                ind.severity.to_string(),
+                format!("{} [{}]", ind.description, ind.snippet),
+            ));
+            if verdict != Verdict::ConfirmedDetection {
+                verdict = Verdict::Suspicious;
             }
         }
     }
