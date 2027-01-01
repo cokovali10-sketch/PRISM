@@ -32,11 +32,11 @@
   <circle cx="24" cy="19" r="5.5" fill="#fb7185"/>
   <circle cx="42" cy="19" r="5.5" fill="#fbbf24"/>
   <circle cx="60" cy="19" r="5.5" fill="#34d399"/>
-  <text x="480" y="23" text-anchor="middle" class="mono dim">prism — v26.0.0 (zero external dependencies)</text>
+  <text x="480" y="23" text-anchor="middle" class="mono dim">prism — v27.0.0 (zero external dependencies)</text>
 
   <!-- Line 1: self-audit command -->
   <text x="28" y="70" class="mono"><tspan class="prompt">$</tspan> <tspan class="hi">prism self-audit .</tspan></text>
-  <text x="28" y="96" class="mono l1">PRISM v26.0.0 | preset=full | <tspan class="ok">security=100/100 (A)</tspan> | <tspan class="ok">quality=100/100 (A)</tspan> | <tspan class="ok">combined=100/100 (A)</tspan> | files=82 | <tspan class="ok">findings=0</tspan> | 24ms</text>
+  <text x="28" y="96" class="mono l1">PRISM v27.0.0 | preset=full | <tspan class="ok">security=100/100 (A)</tspan> | <tspan class="ok">quality=100/100 (A)</tspan> | <tspan class="ok">combined=100/100 (A)</tspan> | files=88 | <tspan class="ok">findings=0</tspan> | 30ms</text>
 
   <!-- Line 2: ELF checksec -->
   <text x="28" y="132" class="mono l2"><tspan class="prompt">$</tspan> <tspan class="hi">prism av ./target/release/prism</tspan></text>

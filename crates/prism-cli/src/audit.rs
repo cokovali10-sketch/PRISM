@@ -40,6 +40,24 @@ pub(crate) fn cmd_sca(args: &[String]) -> ExitCode {
             }
         }
     }
+    let builtin_hits = prism_analyzers::advisory_db::match_builtin_advisories(&rep);
+    if adv_file.is_none() && !builtin_hits.is_empty() && format == "text" {
+        println!(
+            "Curated Offline Advisory Matches: {} (baseline snapshot, not a full NVD/OSV mirror)",
+            builtin_hits.len()
+        );
+        for h in &builtin_hits {
+            println!(
+                "  [{}] {} — {}@{} ({})",
+                h.severity.to_uppercase(),
+                h.advisory_id,
+                h.package,
+                h.version,
+                h.summary
+            );
+        }
+    }
+
     match format.to_ascii_lowercase().as_str() {
         "json" => println!("{}", rep.to_json()),
         "sbom" | "cyclonedx" => println!("{}", rep.to_cyclonedx_json()),

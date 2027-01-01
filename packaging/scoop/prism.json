@@ -1,0 +1,20 @@
+{
+  "version": "27.0.0",
+  "description": "Zero-dependency local-first universal security, C/Linux, archive (DEFLATE), binary & desktop scanner in pure Rust std.",
+  "homepage": "https://github.com/cokovali10-sketch/PRISM",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/cokovali10-sketch/PRISM/releases/download/v27.0.0/prism-windows-x86_64.exe",
+      "bin": "prism.exe"
+    }
+  },
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/cokovali10-sketch/PRISM/releases/download/v$version/prism-windows-x86_64.exe"
+      }
+    }
+  }
+}

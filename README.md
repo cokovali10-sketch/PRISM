@@ -6,14 +6,14 @@
   <a href="https://github.com/cokovali10-sketch/PRISM/releases"><img src="https://img.shields.io/github/v/release/cokovali10-sketch/PRISM?style=flat-square&color=10b981" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
   <img src="https://img.shields.io/badge/dependencies-0-22d3ee?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-109%20passed-34d399?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-114%20passed-34d399?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/self--audit-100%2F100%20A-10b981?style=flat-square" alt="Self Audit" />
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
 </div>
 
-# PRISM v26.0.0
+# PRISM v27.0.0
 
 **One ~1.3 MB binary. Zero external dependencies. Local-first security, C/Linux audit, archive & binary inspection, desktop UX & MCP.**
 
@@ -108,7 +108,14 @@ prism suite all .
 
 ---
 
-## Key Features (v26.0.0)
+## Key Features (v27.0.0)
+
+- **Multi-Language Comment Lexer & `OnceLock` Aho-Corasick Secrets (`lex_strip.rs`, `secret_rules.rs`)**:
+  - Strips comments (preserving strings & exact line numbers) for Python, JS/TS, Go, Shell, and YAML before SAST/secret passes, while preserving comment checks for `TODO:` and AI-safety prompt-injections.
+  - Lazily compiled single-pass **Aho-Corasick** automaton scans **27+ provider token prefixes** at **~2,795 files/s**.
+- **WASM, Go `go.buildinfo`, Curated Offline Advisories & Packaging (`wasm_go.rs`, `advisory_db.rs`, `packaging/`)**:
+  - WebAssembly section inspector (`imports`/`exports`/`memory`/`code`), Go `go.buildinfo` detection, curated offline CVE baseline (combined with `--advisories`).
+  - `prism bench [path] --json` reproducible telemetry + Scoop (`packaging/scoop/prism.json`) and Homebrew (`packaging/homebrew/prism.rb`) manifests.
 
 - **Zero-Dep Bounded `DEFLATE` (RFC 1951) & Archive Inspection (`deflate.rs`, `archive.rs`)**:
   - In-memory decompression (`stored`, `fixed Huffman`, `dynamic Huffman`) with strict `max_output_bytes` zip-bomb protection and zero `unsafe`.

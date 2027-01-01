@@ -492,6 +492,7 @@ pub(crate) fn cmd_bench(args: &[String]) -> ExitCode {
     let sca = scan_lockfiles(path);
     let sca_ms = t2.elapsed().as_secs_f64() * 1000.0;
 
+    let as_json = args.iter().any(|a| a == "--json");
     let files = scan_res
         .as_ref()
         .map(|r| r.summary.files_scanned)
@@ -501,22 +502,38 @@ pub(crate) fn cmd_bench(args: &[String]) -> ExitCode {
     } else {
         0.0
     };
-    println!(
-        "PRISM Benchmark: target={}\n\
-         - scan (full)   : {:.2} ms ({} files, {:.0} files/s)\n\
-         - graph (SCC+PR): {:.2} ms ({} nodes, {} edges)\n\
-         - sca (lockfile): {:.2} ms ({} lockfiles, {} deps)",
-        target,
-        scan_ms,
-        files,
-        fps,
-        graph_ms,
-        g.files.len(),
-        g.edge_count,
-        sca_ms,
-        sca.lockfiles_scanned,
-        sca.dependencies.len()
-    );
+    if as_json {
+        println!(
+            "{{\"target\":\"{}\",\"files_scanned\":{},\"scan_ms\":{:.2},\"files_per_sec\":{:.1},\"graph_ms\":{:.2},\"graph_nodes\":{},\"graph_edges\":{},\"sca_ms\":{:.2},\"lockfiles\":{},\"dependencies\":{}}}",
+            json_escape(target),
+            files,
+            scan_ms,
+            fps,
+            graph_ms,
+            g.files.len(),
+            g.edge_count,
+            sca_ms,
+            sca.lockfiles_scanned,
+            sca.dependencies.len()
+        );
+    } else {
+        println!(
+            "PRISM Benchmark: target={}\n\
+             - scan (full)   : {:.2} ms ({} files, {:.0} files/s)\n\
+             - graph (SCC+PR): {:.2} ms ({} nodes, {} edges)\n\
+             - sca (lockfile): {:.2} ms ({} lockfiles, {} deps)",
+            target,
+            scan_ms,
+            files,
+            fps,
+            graph_ms,
+            g.files.len(),
+            g.edge_count,
+            sca_ms,
+            sca.lockfiles_scanned,
+            sca.dependencies.len()
+        );
+    }
     ExitCode::SUCCESS
 }
 

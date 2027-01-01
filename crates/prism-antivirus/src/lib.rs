@@ -12,6 +12,7 @@ pub mod engines;
 pub mod firmware;
 pub mod java_class;
 pub mod strings;
+pub mod wasm_go;
 
 use prism_core::json_escape;
 use prism_math::{shannon_entropy, sliding_entropy};
@@ -727,6 +728,13 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
                 }
             }
         }
+    }
+
+    if let Some(wi) = wasm_go::inspect_wasm(sample) {
+        notes.push(wi.summary());
+    }
+    if wasm_go::has_go_buildinfo(sample) {
+        notes.push("Go binary metadata detected (go.buildinfo)".to_string());
     }
 
     // Check JVM `.class` files (distinguish Java class version >= 45 from Mach-O Fat header).

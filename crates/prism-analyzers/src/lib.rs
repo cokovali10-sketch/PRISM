@@ -1,15 +1,18 @@
 //! Modular analyzer suite for PRISM (secrets, SAST, config, privacy, quality, AI safety, SCA, logs).
 
+pub mod advisory_db;
 pub mod aho_corasick;
 pub mod db;
 pub mod db_adapters;
 pub mod eval;
 pub mod expired;
 pub mod iac;
+pub mod lex_strip;
 pub mod logs;
 pub mod obfuscation;
 pub mod rust_audit;
 pub mod sca;
+pub mod secret_rules;
 
 use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
 use std::collections::HashSet;
@@ -187,13 +190,22 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
 
     let is_dockerfile = file_name == "dockerfile" || file_name.starts_with("dockerfile.");
     let is_rust = file_name.ends_with(".rs");
-    let stripped_rust;
-    let effective_content = if is_rust && content.contains("#[cfg(test)]") {
-        stripped_rust = mask_rust_cfg_test_blocks(content);
-        stripped_rust.as_str()
+    let stripped_rust_opt = if is_rust && content.contains("#[cfg(test)]") {
+        Some(mask_rust_cfg_test_blocks(content))
     } else {
-        content
+        None
     };
+    let stripped_comments_opt = if stripped_rust_opt.is_none() && !content.contains("prism-ignore")
+    {
+        lex_strip::comment_style_for_file(file_name)
+            .map(|style| lex_strip::strip_comments_preserve_lines(content, style))
+    } else {
+        None
+    };
+    let effective_content = stripped_rust_opt
+        .as_deref()
+        .or(stripped_comments_opt.as_deref())
+        .unwrap_or(content);
 
     if file_name == "package.json" && categories.contains(&Category::Config) {
         for (idx, line) in effective_content.lines().enumerate() {
@@ -247,14 +259,19 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
         ));
     }
 
+    let raw_for_comments = stripped_rust_opt.as_deref().unwrap_or(content);
+    let raw_lines: Vec<&str> = raw_for_comments.lines().collect();
+
     for (idx, line) in effective_content.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = line.trim();
+        let raw_trimmed = raw_lines.get(idx).map(|s| s.trim()).unwrap_or(trimmed);
 
-        if has_blanket_prism_ignore(trimmed) {
+        if has_blanket_prism_ignore(raw_trimmed) {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
+        let raw_lower = raw_trimmed.to_ascii_lowercase();
         let is_matcher = is_matcher_or_meta_line(trimmed, &lower);
 
         if categories.contains(&Category::Secrets) && !is_matcher {
@@ -269,11 +286,15 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
         if categories.contains(&Category::Privacy) && !is_matcher {
             check_privacy(rel_path, lineno, line, &mut findings);
         }
-        if categories.contains(&Category::Quality) && !is_matcher {
-            check_quality(rel_path, lineno, trimmed, &mut findings);
+        if categories.contains(&Category::Quality)
+            && !is_matcher_or_meta_line(raw_trimmed, &raw_lower)
+        {
+            check_quality(rel_path, lineno, raw_trimmed, &mut findings);
         }
-        if categories.contains(&Category::AiSafety) && !is_matcher {
-            check_ai_safety(rel_path, lineno, &lower, trimmed, &mut findings);
+        if categories.contains(&Category::AiSafety)
+            && !is_matcher_or_meta_line(raw_trimmed, &raw_lower)
+        {
+            check_ai_safety(rel_path, lineno, &raw_lower, raw_trimmed, &mut findings);
         }
     }
 
@@ -395,64 +416,10 @@ fn push_finding(
 }
 
 fn check_secrets(file: &str, line_no: usize, line: &str, out: &mut Vec<Finding>) {
-    let rules: &[(&str, &str, &str, usize)] = &[
-        ("ghp_", "PRISM-SEC-GH", "GitHub personal access token", 20),
-        (
-            "github_pat_",
-            "PRISM-SEC-GH-PAT",
-            "GitHub fine-grained token",
-            30,
-        ),
-        ("sk-ant-", "PRISM-SEC-ANTHROPIC", "Anthropic API key", 20),
-        ("sk_live_", "PRISM-SEC-STRIPE", "Stripe live secret key", 20),
-        ("sk-", "PRISM-SEC-OPENAI", "OpenAI-style secret key", 24),
-        ("AKIA", "PRISM-SEC-AWS", "AWS access key ID", 20),
-        ("AIza", "PRISM-SEC-GOOGLE", "Google API key", 35),
-        ("xoxb-", "PRISM-SEC-SLACK", "Slack bot token", 20),
-    ];
-
-    for &(prefix, rule_id, title, min_len) in rules {
-        let mut search_from = 0;
-        while let Some(rel_pos) = line[search_from..].find(prefix) {
-            let pos = search_from + rel_pos;
-            search_from = pos + prefix.len();
-            // Require a word boundary before the token prefix to avoid matching substrings like `dask-...`.
-            let prev_char = line[..pos].chars().next_back();
-            if prev_char.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
-                continue;
-            }
-            let tok_len = line[pos..]
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
-                .map(char::len_utf8)
-                .sum::<usize>();
-            if tok_len >= min_len {
-                let tok = &line[pos..pos + tok_len];
-                if rule_id == "PRISM-SEC-AWS" && tok.eq_ignore_ascii_case("AKIAIOSFODNN7EXAMPLE") {
-                    continue;
-                }
-                if rule_id == "PRISM-SEC-OPENAI"
-                    && (!tok.bytes().any(|b| b.is_ascii_digit())
-                        || !tok.bytes().any(|b| b.is_ascii_alphabetic()))
-                {
-                    continue;
-                }
-                let preview = format!("{}***{}", prefix, &tok[tok.len().saturating_sub(4)..]);
-                push_finding(
-                    out,
-                    rule_id,
-                    Category::Secrets,
-                    Severity::Critical,
-                    Confidence::High,
-                    title,
-                    file,
-                    line_no,
-                    &preview,
-                    "Revoke immediately and move credential to environment variables or a secret manager.",
-                );
-                return;
-            }
-        }
+    let ac_hits = secret_rules::scan_line_secrets(file, line_no, line);
+    if !ac_hits.is_empty() {
+        out.extend(ac_hits);
+        return;
     }
 
     if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {

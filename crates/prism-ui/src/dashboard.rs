@@ -234,7 +234,8 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
         <option value="low">Low</option>
         <option value="info">Info</option>
       </select>
-      <input id="q" style="flex:1;min-width:180px" placeholder="Search file, rule, or issue... (click any row to inspect code)">
+      <input id="q" style="flex:1;min-width:180px" placeholder="Search file, rule, or issue... (press / to focus)">
+      <span id="match-count" class="sub" style="min-width:70px;text-align:right"></span>
       <button class="primary" id="rescan">Rescan</button>
       <a id="dl-sarif" href="/api/export?format=sarif" download="prism.sarif" style="text-decoration:none"><button class="ghost" type="button">SARIF</button></a>
       <a id="dl-md" href="/api/export?format=md" download="prism-report.md" style="text-decoration:none"><button class="ghost" type="button">Markdown</button></a>
@@ -434,6 +435,7 @@ document.getElementById('cmd-input').oninput = e => renderPalette(e.target.value
 document.getElementById('cmd-modal').onclick = e => { if (e.target.id === 'cmd-modal') document.getElementById('cmd-modal').classList.add('hidden'); };
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); switchTab('findings'); document.getElementById('q').focus(); }
   if (e.key === 'Escape') {
     document.getElementById('cmd-modal').classList.add('hidden');
     document.getElementById('snippet-modal').classList.add('hidden');
@@ -456,6 +458,8 @@ function render(){
   const sv = document.getElementById('sev').value;
   const q = document.getElementById('q').value.trim().toLowerCase();
   const list = last.findings.filter(f => (!sv || f.severity===sv) && (!q || f.file.toLowerCase().includes(q) || f.title.toLowerCase().includes(q) || f.rule_id.toLowerCase().includes(q)));
+  const mc = document.getElementById('match-count');
+  if (mc) mc.textContent = `${list.length} / ${last.findings.length}`;
   const tbody = document.getElementById('rows');
   tbody.innerHTML = '';
   if (!list.length) {
