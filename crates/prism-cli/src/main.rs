@@ -4,10 +4,12 @@ mod audit;
 mod json;
 mod mcp;
 mod ops;
+mod sarif_import;
 
 pub(crate) use audit::*;
 pub(crate) use mcp::*;
 pub(crate) use ops::*;
+use sarif_import::cmd_import_sarif;
 
 pub(crate) use prism_analyzers::db::inspect_sqlite_file;
 pub(crate) use prism_analyzers::eval::{evaluate_builtin_corpus, evaluate_per_rule};
@@ -84,6 +86,7 @@ fn main() -> ExitCode {
         "graph" => cmd_graph(&args[1..]),
         "git-scan" => cmd_git_scan(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
+        "import-sarif" => cmd_import_sarif(&args[1..]),
         "mcp" => cmd_mcp(),
         "ui" => cmd_ui(&args[1..]),
         "desktop" => cmd_desktop(&args[1..]),
@@ -126,6 +129,7 @@ USAGE:\n\
     prism graph [path] [--json]                           Tarjan cycles & PageRank blast radius\n\
     prism git-scan [repo] [--limit 50]                    Scan git commit history for leaked secrets\n\
     prism diff <old_report.json> <new_report.json>        Compare two PRISM JSON scan reports\n\
+    prism import-sarif <file.sarif> [--json]              Ingest SARIF 2.1.0 from clang-tidy/cppcheck/semgrep/trivy\n\
     prism mcp                                             Start stdio JSON-RPC 2.0 MCP server\n\
     prism ui [path] [--port 8788]                         Launch local Glassmorphism web UI\n\
     prism desktop [path] [--port 8788]                    Launch native chromeless desktop app window\n\
