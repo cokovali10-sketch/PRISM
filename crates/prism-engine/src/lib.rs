@@ -15,6 +15,7 @@ pub mod scanner;
 pub mod storage;
 pub mod stream;
 pub mod system;
+pub mod watch;
 
 use prism_core::{json_escape, Category, ScanReport};
 use std::collections::HashSet;

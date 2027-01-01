@@ -60,6 +60,7 @@ fn main() -> ExitCode {
         "db" => cmd_db(&args[1..]),
         "av" => cmd_av(&args[1..]),
         "archive" => cmd_archive(&args[1..]),
+        "watch" => cmd_watch(&args[1..]),
         "c-audit" => cmd_c_audit(&args[1..]),
         "policy-check" => cmd_policy_check(&args[1..]),
         "test-env" => cmd_test_env(&args[1..]),
@@ -100,7 +101,8 @@ USAGE:\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
     prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
     prism av <file> [--json]                              Static PE/ELF/Mach-O, YARA & entropy AV inspection\n\
-    prism archive <file.zip|.tar> [--json]                Read-only archive inspection without extraction\n\
+    prism archive <file.zip|.tar|.jar|.apk> [--json]      Read-only archive/mod inspection without extraction\n\
+    prism watch [path] [--cycles 3] [--interval 1000]     Read-only filesystem change & byte-delta monitor\n\
     prism c-audit <path> [--json]                         Structural C/Linux kernel vulnerability analyzer\n\
     prism policy-check <command> [--json]                 Evaluate shell command safety (AgentBox policy gate)\n\
     prism test-env [--json]                               Run isolated MATRIX-style verification environment\n\
@@ -274,6 +276,50 @@ fn cmd_badge(args: &[String]) -> ExitCode {
         out_path, report.summary.security_score, report.summary.security_grade
     );
     println!("Markdown: ![PRISM Security]({})", out_path);
+    ExitCode::SUCCESS
+}
+
+fn cmd_watch(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
+    let cycles = flag_value(args, "--cycles")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(3)
+        .clamp(1, 1000);
+    let interval_ms = flag_value(args, "--interval")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(1000)
+        .clamp(50, 60_000);
+    let root = Path::new(target);
+    let mut prev = prism_engine::watch::snapshot_dir(root);
+    println!(
+        "PRISM Watch | target={} | baseline files={} bytes={} truncated={}",
+        target,
+        prev.files.len(),
+        prev.total_bytes,
+        prev.truncated
+    );
+    for c in 1..=cycles {
+        std::thread::sleep(std::time::Duration::from_millis(interval_ms));
+        let next = prism_engine::watch::snapshot_dir(root);
+        let d = prism_engine::watch::diff_snapshots(&prev, &next);
+        if d.has_changes() {
+            println!(
+                "  [cycle {}] +{} added, -{} removed, ~{} modified, byte_delta={}",
+                c,
+                d.added.len(),
+                d.removed.len(),
+                d.modified.len(),
+                d.byte_delta
+            );
+        } else {
+            println!("  [cycle {}] no changes", c);
+        }
+        prev = next;
+    }
     ExitCode::SUCCESS
 }
 

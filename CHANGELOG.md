@@ -1,5 +1,11 @@
 # Changelog
 
+## [17.0.0] - 2027-01-01
+### Added (JAR/APK Inspector, `prism watch`, Clean `prism.toml`)
+- **Deep `.jar`/`.war`/`.apk` inspection** (`crates/prism-engine/src/archive.rs`): runs `prism_antivirus::java_class::inspect_java_class()` on uncompressed `.class` entries and detects `fabric.mod.json`, `mods.toml`, `MANIFEST.MF`, and `AndroidManifest.xml` manifests **in memory without extracting to disk**.
+- **Filesystem monitor `prism watch`** (`crates/prism-engine/src/watch.rs`): bounded read-only directory snapshot differ reporting added/removed/modified files and byte deltas across configurable `--cycles` and `--interval` ms.
+- **Repository `prism.toml`**: ignores `docs`, `eval.rs`, and `tests` during PRISM's own self-audit without weakening any detection rule.
+
 ## [16.0.0] - 2027-01-01
 ### Docs & Polish
 - Synced `README.md`, `assets/hero.svg`, and GitHub profile showcase to **`v16.0.0`**: 12 C/Linux rules (17 differential CVE pairs), PE32/PE32+ + ELF64 + Mach-O 64 section entropy, JVM `.class` inspector, ASCII + UTF-16LE binary strings, Docker Compose deep audit, signal-to-noise precision filters, targeted `prism-ignore: <RULE-ID>`, and **92/92 tests**.

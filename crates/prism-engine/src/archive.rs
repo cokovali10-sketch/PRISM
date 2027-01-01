@@ -185,7 +185,27 @@ fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
             CompletenessStatus::UnsupportedCompression
         } else if (comp_size as usize) > MAX_ENTRY_SCAN_BYTES {
             CompletenessStatus::ResourceLimitExceeded
+        } else if name.to_ascii_lowercase().ends_with(".class") {
+            if let Some(jrep) =
+                prism_antivirus::java_class::inspect_java_class(&data[data_start..data_end])
+            {
+                for api in jrep.suspicious_apis {
+                    alerts.push(format!("JVM-API in `{}`: {}", name, api));
+                }
+                fully_inspected += 1;
+                CompletenessStatus::FullyInspected
+            } else {
+                CompletenessStatus::MetadataOnly
+            }
         } else if let Ok(text) = std::str::from_utf8(&data[data_start..data_end]) {
+            let lower_name = name.to_ascii_lowercase();
+            if lower_name.ends_with("fabric.mod.json")
+                || lower_name.ends_with("mods.toml")
+                || lower_name.ends_with("manifest.mf")
+                || lower_name.ends_with("androidmanifest.xml")
+            {
+                alerts.push(format!("MANIFEST: found `{}` ({} bytes)", name, comp_size));
+            }
             let display = format!("archive://{}", name);
             findings.extend(analyze_file(&display, text, cats));
             fully_inspected += 1;

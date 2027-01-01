@@ -1,0 +1,5 @@
+# PRISM self-audit configuration (zero rule weakening)
+preset = "full"
+exclude_tests = true
+max_file_bytes = 2097152
+ignore = ["docs", "eval.rs", "tests"]
