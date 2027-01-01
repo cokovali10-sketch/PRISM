@@ -180,39 +180,80 @@ fn parse_zip(target: &str, data: &[u8], cats: &HashSet<Category>) -> ArchiveRepo
             CompletenessStatus::Truncated
         } else if name.ends_with('/') {
             CompletenessStatus::MetadataOnly
-        } else if method != 0 {
+        } else if method != 0 && method != 8 {
             unsupported_compression += 1;
             CompletenessStatus::UnsupportedCompression
         } else if (comp_size as usize) > MAX_ENTRY_SCAN_BYTES {
             CompletenessStatus::ResourceLimitExceeded
-        } else if name.to_ascii_lowercase().ends_with(".class") {
-            if let Some(jrep) =
-                prism_antivirus::java_class::inspect_java_class(&data[data_start..data_end])
-            {
-                for api in jrep.suspicious_apis {
-                    alerts.push(format!("JVM-API in `{}`: {}", name, api));
+        } else {
+            let owned_inflated;
+            let payload: Option<&[u8]> = if method == 0 {
+                Some(&data[data_start..data_end])
+            } else {
+                match crate::deflate::inflate_bounded(
+                    &data[data_start..data_end],
+                    MAX_ENTRY_SCAN_BYTES,
+                ) {
+                    Ok(buf) => {
+                        owned_inflated = buf;
+                        Some(owned_inflated.as_slice())
+                    }
+                    Err(crate::deflate::InflateError::OutputLimitExceeded) => {
+                        entries.push(ArchiveEntry {
+                            name,
+                            compressed_size: comp_size,
+                            uncompressed_size: uncomp_size,
+                            method,
+                            status: CompletenessStatus::ResourceLimitExceeded,
+                        });
+                        pos = data_end;
+                        continue;
+                    }
+                    Err(crate::deflate::InflateError::InvalidData(_)) => {
+                        entries.push(ArchiveEntry {
+                            name,
+                            compressed_size: comp_size,
+                            uncompressed_size: uncomp_size,
+                            method,
+                            status: CompletenessStatus::InvalidArchive,
+                        });
+                        pos = data_end;
+                        continue;
+                    }
                 }
+            };
+            let bytes = payload.unwrap_or(&[]);
+            if name.to_ascii_lowercase().ends_with(".class") {
+                if let Some(jrep) = prism_antivirus::java_class::inspect_java_class(bytes) {
+                    for api in jrep.suspicious_apis {
+                        alerts.push(format!("JVM-API in `{}`: {}", name, api));
+                    }
+                    fully_inspected += 1;
+                    CompletenessStatus::FullyInspected
+                } else {
+                    CompletenessStatus::MetadataOnly
+                }
+            } else if let Ok(text) = std::str::from_utf8(bytes) {
+                let lower_name = name.to_ascii_lowercase();
+                if lower_name.ends_with("fabric.mod.json")
+                    || lower_name.ends_with("mods.toml")
+                    || lower_name.ends_with("manifest.mf")
+                    || lower_name.ends_with("androidmanifest.xml")
+                {
+                    alerts.push(format!(
+                        "MANIFEST: found `{}` ({} bytes)",
+                        name,
+                        bytes.len()
+                    ));
+                }
+                let display = format!("archive://{}", name);
+                findings.extend(analyze_file(&display, text, cats));
                 fully_inspected += 1;
                 CompletenessStatus::FullyInspected
             } else {
+                // Binary entry: metadata/name checked, not text-scanned.
                 CompletenessStatus::MetadataOnly
             }
-        } else if let Ok(text) = std::str::from_utf8(&data[data_start..data_end]) {
-            let lower_name = name.to_ascii_lowercase();
-            if lower_name.ends_with("fabric.mod.json")
-                || lower_name.ends_with("mods.toml")
-                || lower_name.ends_with("manifest.mf")
-                || lower_name.ends_with("androidmanifest.xml")
-            {
-                alerts.push(format!("MANIFEST: found `{}` ({} bytes)", name, comp_size));
-            }
-            let display = format!("archive://{}", name);
-            findings.extend(analyze_file(&display, text, cats));
-            fully_inspected += 1;
-            CompletenessStatus::FullyInspected
-        } else {
-            // Binary STORE entry: metadata/name checked, not text-scanned.
-            CompletenessStatus::MetadataOnly
         };
 
         entries.push(ArchiveEntry {
@@ -359,13 +400,21 @@ mod tests {
             0,
             b"AWS_KEY=AKIA9B8C7D6E5F4A3B2C\n",
         ));
-        zip.extend_from_slice(&make_zip_entry("compressed.txt", 8, b"\x01\x02\x03"));
+        zip.extend_from_slice(&make_zip_entry(
+            "deflated.txt",
+            8,
+            &[
+                0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0x01, 0x00,
+            ],
+        ));
+        zip.extend_from_slice(&make_zip_entry("lzma.bin", 14, b"\x01\x02\x03"));
         let rep = parse_zip("test.zip", &zip, &cats);
-        assert_eq!(rep.entries_inspected, 3);
-        assert_eq!(rep.fully_inspected, 2);
+        assert_eq!(rep.entries_inspected, 4);
+        assert_eq!(rep.fully_inspected, 3);
         assert_eq!(rep.unsupported_compression, 1);
+        assert_eq!(rep.entries[2].status, CompletenessStatus::FullyInspected);
         assert_eq!(
-            rep.entries[2].status,
+            rep.entries[3].status,
             CompletenessStatus::UnsupportedCompression
         );
         assert!(rep.alerts.iter().any(|a| a.contains("ZIP-SLIP")));

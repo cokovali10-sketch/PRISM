@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod checkpoint;
 pub mod cross_layer;
+pub mod deflate;
 pub mod git_history;
 pub mod index;
 pub mod intelligence;
