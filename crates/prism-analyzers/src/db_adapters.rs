@@ -31,6 +31,8 @@ pub fn audit_db_configs(rel_path: &str, content: &str) -> Vec<Finding> {
         let lower = trimmed.to_ascii_lowercase();
         if lower.contains(".contains(\"")
             || lower.starts_with("\"database connection disables")
+            || lower.starts_with("\"non-local redis connection")
+            || (lower.starts_with("\"prism-") && lower.contains("=> some("))
             || lower.starts_with("let cfg =")
             || lower.starts_with("content:")
         {

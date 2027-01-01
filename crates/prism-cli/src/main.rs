@@ -96,7 +96,7 @@ USAGE:\n\
     prism fix [path] [--json]                             Preview safe read-only remediation suggestions (no writes)\n\
     prism badge [path] [--out prism-badge.svg]            Generate README security SVG badge\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
-    prism self-audit [--format text|json]                 Audit current workspace with PRISM\n\
+    prism self-audit [path] [--format text|json]          Audit target (default: current workspace) with PRISM\n\
     prism sca [path] [--format text|json|sbom] [--advisories <file>]  Offline lockfile inventory, SBOM & advisory match\n\
     prism logs <file> [--json]                            FFT, Z-score, CUSUM & entropy log analysis\n\
     prism db <file.sqlite> [--json]                       Read-only SQLite 3 header & consistency check\n\
@@ -794,8 +794,17 @@ fn extract_num(json: &str, key: &str) -> Option<usize> {
 }
 
 fn cmd_self_audit(args: &[String]) -> ExitCode {
+    let target = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or(".");
     let format = flag_value(args, "--format").unwrap_or("text");
-    let mut forward = vec![".".to_string(), "--preset".to_string(), "full".to_string()];
+    let mut forward = vec![
+        target.to_string(),
+        "--preset".to_string(),
+        "full".to_string(),
+    ];
     forward.push("--format".to_string());
     forward.push(format.to_string());
     cmd_scan(&forward)

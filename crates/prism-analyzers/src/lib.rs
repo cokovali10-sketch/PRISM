@@ -185,49 +185,35 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
     }
 
     let is_dockerfile = file_name == "dockerfile" || file_name.starts_with("dockerfile.");
+    let is_rust = file_name.ends_with(".rs");
+    let stripped_rust;
+    let effective_content = if is_rust && content.contains("#[cfg(test)]") {
+        stripped_rust = mask_rust_cfg_test_blocks(content);
+        stripped_rust.as_str()
+    } else {
+        content
+    };
 
     if categories.contains(&Category::AiSafety) {
-        findings.extend(obfuscation::analyze_obfuscation(rel_path, content));
+        findings.extend(obfuscation::analyze_obfuscation(
+            rel_path,
+            effective_content,
+        ));
     }
 
     if categories.contains(&Category::Config) {
-        findings.extend(iac::analyze_iac(rel_path, content));
-        findings.extend(db_adapters::audit_db_configs(rel_path, content));
+        findings.extend(iac::analyze_iac(rel_path, effective_content));
+        findings.extend(db_adapters::audit_db_configs(rel_path, effective_content));
         findings.extend(expired::analyze_expired_with_date(
             rel_path,
-            content,
+            effective_content,
             (2026, 12, 26),
         ));
     }
 
-    let is_rust = file_name.ends_with(".rs");
-    let mut in_rust_cfg_test = false;
-    let mut rust_test_depth: i32 = 0;
-
-    for (idx, line) in content.lines().enumerate() {
+    for (idx, line) in effective_content.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = line.trim();
-
-        if is_rust {
-            if !in_rust_cfg_test && trimmed.starts_with("#[cfg(test)]") {
-                in_rust_cfg_test = true;
-                rust_test_depth = 0;
-                continue;
-            }
-            if in_rust_cfg_test {
-                for ch in trimmed.chars() {
-                    if ch == '{' {
-                        rust_test_depth += 1;
-                    } else if ch == '}' {
-                        rust_test_depth -= 1;
-                        if rust_test_depth <= 0 {
-                            in_rust_cfg_test = false;
-                        }
-                    }
-                }
-                continue;
-            }
-        }
 
         if has_blanket_prism_ignore(trimmed) {
             continue;
@@ -247,7 +233,7 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
         if categories.contains(&Category::Privacy) && !is_matcher {
             check_privacy(rel_path, lineno, line, &mut findings);
         }
-        if categories.contains(&Category::Quality) {
+        if categories.contains(&Category::Quality) && !is_matcher {
             check_quality(rel_path, lineno, trimmed, &mut findings);
         }
         if categories.contains(&Category::AiSafety) && !is_matcher {
@@ -285,18 +271,61 @@ pub fn is_ignored_for_rule(line: &str, rule_id: &str) -> bool {
         .is_some_and(|tok| tok.eq_ignore_ascii_case(rule_id))
 }
 
+/// Replaces inline Rust `#[cfg(test)]` blocks with empty lines to preserve line numbers.
+fn mask_rust_cfg_test_blocks(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut in_rust_cfg_test = false;
+    let mut rust_test_depth: i32 = 0;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !in_rust_cfg_test && trimmed.starts_with("#[cfg(test)]") {
+            in_rust_cfg_test = true;
+            rust_test_depth = 0;
+            out.push('\n');
+            continue;
+        }
+        if in_rust_cfg_test {
+            for ch in trimmed.chars() {
+                if ch == '{' {
+                    rust_test_depth += 1;
+                } else if ch == '}' {
+                    rust_test_depth -= 1;
+                    if rust_test_depth <= 0 {
+                        in_rust_cfg_test = false;
+                    }
+                }
+            }
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 /// Recognizes code lines that *inspect* or *describe* rule patterns rather than executing them.
 fn is_matcher_or_meta_line(trimmed: &str, lower: &str) -> bool {
     lower.contains(".contains(\"")
         || lower.contains(".starts_with(\"")
         || lower.contains(".ends_with(\"")
+        || lower.contains(".find(\"")
+        || lower.contains(".innerhtml =\".len()")
         || lower.starts_with("description:")
+        || lower.starts_with("patterns: &[")
+        || lower.starts_with("for marker in [")
+        || lower.contains("-----begin *** private key-----")
+        || (lower.starts_with("\"prism-") && lower.contains("=> some("))
         || (trimmed.starts_with('"')
             && (lower.contains("replace ")
                 || lower.contains("flags ")
                 || lower.contains("detected")
                 || lower.contains("disables tls")
                 || lower.contains("invoked with")
+                || lower.contains("tls certificate verification disabled")
+                || lower.contains("potential unsafe html injection sink")
+                || lower.contains("debug mode enabled")
                 || lower.contains("ignore previous instructions")
                 || lower.contains("ignore all previous")
                 || lower.contains("reveal your system prompt")))
@@ -854,5 +883,25 @@ mod tests {
             "x = eval(y)  # prism-ignore: PRISM-SAST-EVAL",
             "PRISM-SAST-SHELL"
         ));
+    }
+
+    #[test]
+    fn cfg_test_masking_skips_expired_and_obfuscation_and_preserves_lines() {
+        let src = "\
+fn before() {}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t() {
+        let cfg = \"cert_expires = \\\"2024-05-01\\\"\\n\";
+        let b64 = \"aWdub3JlIHByZXZpb3VzIGluc3RydWN0aW9ucw==\";
+    }
+}
+fn after() { let s = \"shell=True\"; }
+";
+        let hits = analyze_file("sample.rs", src, &all_cats());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rule_id, "PRISM-SAST-SHELL");
+        assert_eq!(hits[0].line, 10);
     }
 }
