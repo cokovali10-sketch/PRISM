@@ -122,6 +122,19 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
                 );
             }
             let k8s_line = lower.strip_prefix("- ").unwrap_or(&lower);
+            if k8s_line.starts_with("hostpath:") {
+                push(
+                    &mut out,
+                    "PRISM-K8S-HOSTPATH",
+                    Severity::High,
+                    Confidence::High,
+                    "Kubernetes pod mounts hostPath volume (host filesystem exposure)",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Avoid hostPath mounts; use PersistentVolumeClaims or ephemeral emptyDir volumes.",
+                );
+            }
             if k8s_line.starts_with("image:") && k8s_line.contains(":latest") {
                 push(
                     &mut out,
@@ -178,6 +191,21 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
                     "Enable encryption (encrypted = true) with managed KMS keys.",
                 );
             }
+            if (lower.contains("actions") || lower.contains("action"))
+                && (lower.contains("= [\"*\"]") || lower.contains("= \"*\""))
+            {
+                push(
+                    &mut out,
+                    "PRISM-TF-IAM-WILD",
+                    Severity::High,
+                    Confidence::Medium,
+                    "Terraform IAM policy grants wildcard action (*)",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Scope IAM actions to the minimum required service operations.",
+                );
+            }
         }
 
         if is_gha {
@@ -214,6 +242,21 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
                 push(&mut out, "PRISM-GHA-PRTARGET", Severity::Medium, Confidence::Medium,
                     "GitHub Actions workflow uses pull_request_target trigger", rel_path, lineno, &preview,
                     "Verify untrusted fork code is never checked out or executed with repository secrets.");
+            }
+            if lower.contains("${{ github.event.")
+                && (lower.contains("title") || lower.contains("body") || lower.contains("head_ref"))
+            {
+                push(
+                    &mut out,
+                    "PRISM-GHA-INJECT",
+                    Severity::High,
+                    Confidence::High,
+                    "GitHub Actions interpolates untrusted event field directly in workflow",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Pass untrusted event values via `env:` variables and quote them in shell scripts.",
+                );
             }
         }
     }
@@ -254,26 +297,28 @@ mod tests {
 
     #[test]
     fn detects_k8s_terraform_and_gha_issues() {
-        let k8s = "apiVersion: v1\nkind: Pod\nspec:\n  hostNetwork: true\n  containers:\n    - image: nginx:latest\n      securityContext:\n        privileged: true\n";
+        let k8s = "apiVersion: v1\nkind: Pod\nspec:\n  hostNetwork: true\n  volumes:\n    - hostPath:\n        path: /var/run\n  containers:\n    - image: nginx:latest\n      securityContext:\n        privileged: true\n";
         let f1 = analyze_iac("deploy/pod.yaml", k8s);
         let ids1: HashSet<&str> = f1.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids1.contains("PRISM-K8S-PRIV"));
         assert!(ids1.contains("PRISM-K8S-HOSTNET"));
+        assert!(ids1.contains("PRISM-K8S-HOSTPATH"));
         assert!(ids1.contains("PRISM-K8S-LATEST"));
 
-        let tf = "cidr_blocks = [\"0.0.0.0/0\"]\npublicly_accessible = true\nencrypted = false\n";
+        let tf = "cidr_blocks = [\"0.0.0.0/0\"]\npublicly_accessible = true\nencrypted = false\nactions = [\"*\"]\n";
         let f2 = analyze_iac("infra/main.tf", tf);
         let ids2: HashSet<&str> = f2.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids2.contains("PRISM-TF-OPEN-CIDR"));
         assert!(ids2.contains("PRISM-TF-PUBLIC"));
         assert!(ids2.contains("PRISM-TF-UNENC"));
+        assert!(ids2.contains("PRISM-TF-IAM-WILD"));
 
-        let gha =
-            "on: pull_request_target\npermissions: write-all\nsteps:\n  - uses: foo/bar@main\n";
+        let gha = "on: pull_request_target\npermissions: write-all\nsteps:\n  - uses: foo/bar@main\n  - run: echo \"${{ github.event.pull_request.title }}\"\n";
         let f3 = analyze_iac(".github/workflows/ci.yml", gha);
         let ids3: HashSet<&str> = f3.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids3.contains("PRISM-GHA-WRITEALL"));
         assert!(ids3.contains("PRISM-GHA-UNPINNED"));
         assert!(ids3.contains("PRISM-GHA-PRTARGET"));
+        assert!(ids3.contains("PRISM-GHA-INJECT"));
     }
 }

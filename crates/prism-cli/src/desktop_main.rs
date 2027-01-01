@@ -71,8 +71,9 @@ fn open_desktop_window(url: &str) {
     }
 
     // Fallback to default system browser if no Edge/Chrome app-mode binary is found.
+    // Safe: `url` is always `http://127.0.0.1:<u16>` (no untrusted input).
     #[cfg(windows)]
-    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn(); // prism-ignore: PRISM-RUST-SHELL
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]

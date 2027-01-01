@@ -8,6 +8,7 @@ pub mod expired;
 pub mod iac;
 pub mod logs;
 pub mod obfuscation;
+pub mod rust_audit;
 pub mod sca;
 
 use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
@@ -193,6 +194,10 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
     } else {
         content
     };
+
+    if is_rust && categories.contains(&Category::Sast) {
+        findings.extend(rust_audit::analyze_rust_source(rel_path, effective_content));
+    }
 
     if categories.contains(&Category::AiSafety) {
         findings.extend(obfuscation::analyze_obfuscation(
