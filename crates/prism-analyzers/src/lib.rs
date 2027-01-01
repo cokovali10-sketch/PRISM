@@ -14,6 +14,7 @@ pub mod rust_audit;
 pub mod sca;
 pub mod secret_rules;
 pub mod typosquat;
+pub mod web_sec;
 
 use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
 use std::collections::HashSet;
@@ -237,6 +238,10 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
                 );
             }
         }
+    }
+
+    if categories.contains(&Category::Sast) || categories.contains(&Category::Secrets) {
+        findings.extend(web_sec::analyze_web_sec(rel_path, effective_content));
     }
 
     if is_rust && categories.contains(&Category::Sast) {

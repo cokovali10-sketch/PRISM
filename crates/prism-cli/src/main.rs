@@ -1,10 +1,13 @@
 //! PRISM CLI — Universal local-first scanner with math/physics analysis, MCP server, and web UI.
 
 mod audit;
+mod completions;
 mod json;
 mod mcp;
 mod ops;
 mod sarif_import;
+
+use completions::cmd_completions;
 
 pub(crate) use audit::*;
 pub(crate) use mcp::*;
@@ -87,6 +90,7 @@ fn main() -> ExitCode {
         "git-scan" => cmd_git_scan(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
         "import-sarif" => cmd_import_sarif(&args[1..]),
+        "completions" => cmd_completions(&args[1..]),
         "mcp" => cmd_mcp(),
         "ui" => cmd_ui(&args[1..]),
         "desktop" => cmd_desktop(&args[1..]),
@@ -130,6 +134,7 @@ USAGE:\n\
     prism git-scan [repo] [--limit 50]                    Scan git commit history for leaked secrets\n\
     prism diff <old_report.json> <new_report.json>        Compare two PRISM JSON scan reports\n\
     prism import-sarif <file.sarif> [--json]              Ingest SARIF 2.1.0 from clang-tidy/cppcheck/semgrep/trivy\n\
+    prism completions <bash|zsh|fish|powershell>          Generate shell autocompletion script\n\
     prism mcp                                             Start stdio JSON-RPC 2.0 MCP server\n\
     prism ui [path] [--port 8788]                         Launch local Glassmorphism web UI\n\
     prism desktop [path] [--port 8788]                    Launch native chromeless desktop app window\n\

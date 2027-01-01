@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+PackageIdentifier: cokovali10-sketch.PRISM
+PackageVersion: 35.0.0
+PackageLocale: en-US
+Publisher: cokovali10-sketch
+PackageName: PRISM
+PackageUrl: https://github.com/cokovali10-sketch/PRISM
+License: MIT
+ShortDescription: Zero-dependency local-first universal security, binary & archive scanner in pure Rust std.
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/cokovali10-sketch/PRISM/releases/download/v35.0.0/prism-windows-x86_64.exe
+    NestedInstallerFiles:
+      - RelativeFilePath: prism.exe
+        PortableCommandAlias: prism
+ManifestType: singleton
+ManifestVersion: 1.6.0
