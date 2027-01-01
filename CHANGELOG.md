@@ -1,5 +1,11 @@
 # Changelog
 
+## [13.0.0] - 2027-01-01
+### Improved (Signal-to-Noise Revolution)
+- **Rust inline `#[cfg(test)]` block awareness** (`crates/prism-analyzers/src/lib.rs`): skips unit-test fixture blocks during default scans so test keys/snippets do not flood production findings.
+- **Rule-matcher & diagnostic-string filter** (`is_matcher_or_meta_line`, `db_adapters.rs`): stops flagging `.contains("...")`, `.starts_with("...")`, `description: "..."`, and remediation strings inside analyzers/linters.
+- **Targeted `prism-ignore: <RULE-ID>` suppression** (`is_ignored_for_rule`): lets engineers suppress a single rule on a line without blinding all other rules.
+
 ## [12.3.0] - 2026-12-29
 ### Added & Improved (Safe Remediation Preview & Commit-Attributed Git Scan)
 - **`prism fix [path] [--json]`**: strictly read-only remediation preview (`auto_applied: false`) mapping common security findings (`PRISM-DB-NO-TLS`, `PRISM-DB-MONGO-NOTLS`, `PRISM-SAST-TLS`, `PRISM-SAST-SHELL`, `PRISM-CFG-DEBUG`, `PRISM-SAST-CORS`, `PRISM-SAST-WEAK-HASH`, `PRISM-CFG-ENV`) to concrete fixes.

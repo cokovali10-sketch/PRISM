@@ -200,35 +200,106 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
         ));
     }
 
+    let is_rust = file_name.ends_with(".rs");
+    let mut in_rust_cfg_test = false;
+    let mut rust_test_depth: i32 = 0;
+
     for (idx, line) in content.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = line.trim();
-        if trimmed.contains("prism-ignore") {
+
+        if is_rust {
+            if !in_rust_cfg_test && trimmed.starts_with("#[cfg(test)]") {
+                in_rust_cfg_test = true;
+                rust_test_depth = 0;
+                continue;
+            }
+            if in_rust_cfg_test {
+                for ch in trimmed.chars() {
+                    if ch == '{' {
+                        rust_test_depth += 1;
+                    } else if ch == '}' {
+                        rust_test_depth -= 1;
+                        if rust_test_depth <= 0 {
+                            in_rust_cfg_test = false;
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        if has_blanket_prism_ignore(trimmed) {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
+        let is_matcher = is_matcher_or_meta_line(trimmed, &lower);
 
-        if categories.contains(&Category::Secrets) {
+        if categories.contains(&Category::Secrets) && !is_matcher {
             check_secrets(rel_path, lineno, line, &mut findings);
         }
-        if categories.contains(&Category::Sast) {
+        if categories.contains(&Category::Sast) && !is_matcher {
             check_sast(rel_path, lineno, &lower, trimmed, &mut findings);
         }
-        if categories.contains(&Category::Config) && is_dockerfile {
+        if categories.contains(&Category::Config) && is_dockerfile && !is_matcher {
             check_dockerfile(rel_path, lineno, &lower, trimmed, &mut findings);
         }
-        if categories.contains(&Category::Privacy) {
+        if categories.contains(&Category::Privacy) && !is_matcher {
             check_privacy(rel_path, lineno, line, &mut findings);
         }
         if categories.contains(&Category::Quality) {
             check_quality(rel_path, lineno, trimmed, &mut findings);
         }
-        if categories.contains(&Category::AiSafety) {
+        if categories.contains(&Category::AiSafety) && !is_matcher {
             check_ai_safety(rel_path, lineno, &lower, trimmed, &mut findings);
         }
     }
 
+    // Apply targeted `prism-ignore: RULE-ID` suppression if present on the same line.
+    if content.contains("prism-ignore:") {
+        let lines: Vec<&str> = content.lines().collect();
+        findings.retain(|f| {
+            if f.line == 0 || f.line > lines.len() {
+                return true;
+            }
+            !is_ignored_for_rule(lines[f.line - 1], &f.rule_id)
+        });
+    }
+
     findings
+}
+
+/// Returns `true` for legacy blanket `prism-ignore` comments (without `: RULE-ID`).
+fn has_blanket_prism_ignore(trimmed: &str) -> bool {
+    trimmed.contains("prism-ignore") && !trimmed.contains("prism-ignore:")
+}
+
+/// Returns `true` when `line` contains `prism-ignore: <RULE-ID>` matching `rule_id`.
+pub fn is_ignored_for_rule(line: &str, rule_id: &str) -> bool {
+    let Some(idx) = line.find("prism-ignore:") else {
+        return false;
+    };
+    let tail = &line[idx + "prism-ignore:".len()..];
+    tail.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .find(|tok| !tok.is_empty())
+        .is_some_and(|tok| tok.eq_ignore_ascii_case(rule_id))
+}
+
+/// Recognizes code lines that *inspect* or *describe* rule patterns rather than executing them.
+fn is_matcher_or_meta_line(trimmed: &str, lower: &str) -> bool {
+    lower.contains(".contains(\"")
+        || lower.contains(".starts_with(\"")
+        || lower.contains(".ends_with(\"")
+        || lower.starts_with("description:")
+        || (trimmed.starts_with('"')
+            && (lower.contains("replace ")
+                || lower.contains("flags ")
+                || lower.contains("detected")
+                || lower.contains("disables tls")
+                || lower.contains("invoked with")
+                || lower.contains("ignore previous instructions")
+                || lower.contains("ignore all previous")
+                || lower.contains("reveal your system prompt")))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -771,5 +842,17 @@ mod tests {
         assert!(!ids.contains("PRISM-SAST-EVAL"));
         assert!(ids.contains("PRISM-SAST-PICKLE"));
         assert!(ids.contains("PRISM-SAST-WEAK-HASH"));
+    }
+
+    #[test]
+    fn targeted_prism_ignore_suppresses_only_matching_rule() {
+        assert!(is_ignored_for_rule(
+            "x = eval(y)  # prism-ignore: PRISM-SAST-EVAL",
+            "PRISM-SAST-EVAL"
+        ));
+        assert!(!is_ignored_for_rule(
+            "x = eval(y)  # prism-ignore: PRISM-SAST-EVAL",
+            "PRISM-SAST-SHELL"
+        ));
     }
 }

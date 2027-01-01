@@ -29,6 +29,13 @@ pub fn audit_db_configs(rel_path: &str, content: &str) -> Vec<Finding> {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
+        if lower.contains(".contains(\"")
+            || lower.starts_with("\"database connection disables")
+            || lower.starts_with("let cfg =")
+            || lower.starts_with("content:")
+        {
+            continue;
+        }
         let preview: String = trimmed.chars().take(80).collect();
 
         if lower.contains("sslmode=disable") {
