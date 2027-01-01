@@ -6,14 +6,14 @@
   <a href="https://github.com/cokovali10-sketch/PRISM/releases"><img src="https://img.shields.io/github/v/release/cokovali10-sketch/PRISM?style=flat-square&color=10b981" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
   <img src="https://img.shields.io/badge/dependencies-0-22d3ee?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-102%20passed-34d399?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-109%20passed-34d399?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/self--audit-100%2F100%20A-10b981?style=flat-square" alt="Self Audit" />
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
 </div>
 
-# PRISM v23.0.0
+# PRISM v26.0.0
 
 **One ~1.3 MB binary. Zero external dependencies. Local-first security, C/Linux audit, archive & binary inspection, desktop UX & MCP.**
 
@@ -108,7 +108,14 @@ prism suite all .
 
 ---
 
-## Key Features (v23.0.0)
+## Key Features (v26.0.0)
+
+- **Zero-Dep Bounded `DEFLATE` (RFC 1951) & Archive Inspection (`deflate.rs`, `archive.rs`)**:
+  - In-memory decompression (`stored`, `fixed Huffman`, `dynamic Huffman`) with strict `max_output_bytes` zip-bomb protection and zero `unsafe`.
+  - Compressed `.zip`, `.jar`, `.war`, `.apk`, `.docx`, `.xlsx`, and `.whl` entries are now **`FullyInspected`** without extracting to disk.
+- **Firmware Magic Carver & External SARIF Importer (`firmware.rs`, `sarif_import.rs`)**:
+  - Binwalk-style read-only carving at non-zero offsets (`SquashFS`, `XZ`, `gzip`, `ELF`, `ZIP/JAR/APK`, redacted `PEM-KEY`).
+  - `prism import-sarif <file.sarif> [--json]` ingests SARIF 2.1.0 from `clang-tidy`, `cppcheck`, `semgrep`, `trivy`, `gitleaks`, CodeQL, or PRISM.
 
 - **IDE & CI Integration (`--format vscode|gnu`, `prism init --hooks`)**:
   - Compact `file:line:1: severity: [RULE-ID] title` output for VS Code, Neovim, Vim quickfix, and CI annotations.
@@ -145,7 +152,7 @@ prism suite all .
 ## Honest Limitations
 
 PRISM believes in **evidence over hype**:
-- Compressed ZIP `DEFLATE` streams are checked by metadata, Zip-Slip, zip-bomb ratio, and filename only (`unsupported_compression`) — no custom pure-std decompressor is used yet.
+- ZIP `STORE` and `DEFLATE` (RFC 1951) are inspected in memory with strict `max_output_bytes` limits; other compression methods (`LZMA`, `BZIP2`, `DEFLATE64`) are explicitly reported as `unsupported_compression`.
 - The URL auditor supports `http://` only (to preserve zero external dependencies).
 - Offline CVE/advisory matching requires a user-supplied `--advisories` file.
 - `prism-c-audit` does not replace full compiler IR analyzers (`clang-tidy`, `cppcheck`, CodeQL); opt-in adapters are built in.
