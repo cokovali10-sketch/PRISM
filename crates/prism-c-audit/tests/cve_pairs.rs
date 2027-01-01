@@ -167,3 +167,14 @@ fn call_graph_clean_files_produce_no_taint_paths() {
     let cg = prism_c_audit::callgraph::build_call_graph(&[("a.c", f1), ("b.c", f2)]);
     assert!(cg.taint_paths.is_empty());
 }
+
+#[test]
+fn insecure_temp_file_and_weak_rand_vs_mkstemp() {
+    let vuln = "void f() { char *p = tmpnam(NULL); int r = rand(); (void)p; (void)r; }\n";
+    let fixed = "void f() { char tpl[] = \"/tmp/xXXXXXX\"; int fd = mkstemp(tpl); (void)fd; }\n";
+    let v_hits = audit_c_source("v.c", vuln);
+    let f_hits = audit_c_source("f.c", fixed);
+    assert!(v_hits.iter().any(|h| h.rule_id == "PRISM-C-TEMP-RACE"));
+    assert!(v_hits.iter().any(|h| h.rule_id == "PRISM-C-WEAK-RAND"));
+    assert!(f_hits.is_empty());
+}

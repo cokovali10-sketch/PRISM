@@ -305,6 +305,32 @@ pub fn audit_c_source(rel_path: &str, src: &str) -> Vec<Finding> {
                             }
                         }
                     }
+                    "tmpnam" | "tempnam" | "mktemp" => {
+                        push_finding(
+                            &mut out,
+                            "PRISM-C-TEMP-RACE",
+                            Severity::High,
+                            Confidence::High,
+                            &format!("Insecure temporary file creator `{}` (TOCTOU race)", name),
+                            rel_path,
+                            line,
+                            &format!("{}(...)", name),
+                            "Use `mkstemp()` or `O_CREAT | O_EXCL` to eliminate symlink/TOCTOU races.",
+                        );
+                    }
+                    "rand" | "srand" => {
+                        push_finding(
+                            &mut out,
+                            "PRISM-C-WEAK-RAND",
+                            Severity::Low,
+                            Confidence::Medium,
+                            &format!("Non-cryptographic PRNG `{}` used", name),
+                            rel_path,
+                            line,
+                            &format!("{}(...)", name),
+                            "Use `getrandom()`, `arc4random()`, or OS CSPRNG for security-sensitive values.",
+                        );
+                    }
                     "printf" | "printk" => {
                         if let Some(first) = args.first() {
                             if !is_only_string_literal(first) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [15.0.0] - 2027-01-01
+### Added (Expanded C/Linux Security Rules)
+- **Rule 11: `PRISM-C-TEMP-RACE`**: flags TOCTOU-vulnerable `tmpnam()`, `tempnam()`, and `mktemp()` calls (recommends `mkstemp()` / `O_CREAT | O_EXCL`).
+- **Rule 12: `PRISM-C-WEAK-RAND`**: flags non-cryptographic `rand()` / `srand()` calls (recommends `getrandom()` / `arc4random()`).
+- Expanded `crates/prism-c-audit/tests/cve_pairs.rs` to **17 differential CVE/regression pairs**.
+
 ## [14.0.0] - 2027-01-01
 ### Added (Universal Scanners: Mach-O 64 & Docker Compose)
 - **Mach-O 64-bit section entropy analyzer** (`analyze_macho64_sections` in `prism-antivirus`): parses `LC_SEGMENT_64` load commands and flags high-entropy packed/encrypted sections (≥ 7.2 bits/byte), completing parity across **PE32/PE32+**, **ELF64**, and **Mach-O 64**.
