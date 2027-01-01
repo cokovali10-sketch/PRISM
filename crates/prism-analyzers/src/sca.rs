@@ -132,7 +132,13 @@ fn process_file(path: &Path, root: &Path, count: &mut usize, deps: &mut BTreeSet
         .to_ascii_lowercase();
     if !matches!(
         name.as_str(),
-        "cargo.lock" | "package-lock.json" | "requirements.txt" | "go.sum"
+        "cargo.lock"
+            | "package-lock.json"
+            | "requirements.txt"
+            | "go.sum"
+            | "poetry.lock"
+            | "uv.lock"
+            | "gemfile.lock"
     ) {
         return;
     }
@@ -152,6 +158,8 @@ fn process_file(path: &Path, root: &Path, count: &mut usize, deps: &mut BTreeSet
         "package-lock.json" => parse_package_lock(&content, &rel),
         "requirements.txt" => parse_requirements_txt(&content, &rel),
         "go.sum" => parse_go_sum(&content, &rel),
+        "poetry.lock" | "uv.lock" => parse_toml_package_lock(&content, &rel, "pypi"),
+        "gemfile.lock" => parse_gemfile_lock(&content, &rel),
         _ => Vec::new(),
     };
     deps.extend(parsed);
@@ -190,6 +198,55 @@ pub fn parse_cargo_lock(content: &str, source_file: &str) -> Vec<Dependency> {
             version: v,
             source_file: source_file.to_string(),
         });
+    }
+    out
+}
+
+/// Parse TOML `[[package]]` lockfiles (`poetry.lock`, `uv.lock`) for a given ecosystem.
+pub fn parse_toml_package_lock(
+    content: &str,
+    source_file: &str,
+    ecosystem: &str,
+) -> Vec<Dependency> {
+    parse_cargo_lock(content, source_file)
+        .into_iter()
+        .map(|mut d| {
+            d.ecosystem = ecosystem.to_string();
+            d
+        })
+        .collect()
+}
+
+/// Parse Ruby `Gemfile.lock` `specs:` entries (`    gem-name (1.2.3)`).
+pub fn parse_gemfile_lock(content: &str, source_file: &str) -> Vec<Dependency> {
+    let mut out = Vec::new();
+    let mut in_specs = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == "specs:" {
+            in_specs = true;
+            continue;
+        }
+        if !in_specs {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            in_specs = false;
+            continue;
+        }
+        // Top-level resolved gem lines are indented by exactly 4 spaces in Bundler lockfiles.
+        if line.starts_with("    ") && !line.starts_with("      ") {
+            if let Some((name, rest)) = trimmed.split_once(" (") {
+                if let Some(ver) = rest.strip_suffix(')') {
+                    out.push(Dependency {
+                        ecosystem: "gem".to_string(),
+                        name: name.trim().to_string(),
+                        version: ver.trim().to_string(),
+                        source_file: source_file.to_string(),
+                    });
+                }
+            }
+        }
     }
     out
 }
@@ -408,5 +465,19 @@ mod tests {
         let sbom = rep.to_cyclonedx_json();
         assert!(sbom.contains("CycloneDX"));
         assert!(sbom.contains("pkg:cargo/demo@1.2.3"));
+    }
+
+    #[test]
+    fn parses_poetry_uv_and_gemfile_lockfiles() {
+        let poetry = "[[package]]\nname = \"httpx\"\nversion = \"0.27.2\"\n";
+        let p = parse_toml_package_lock(poetry, "poetry.lock", "pypi");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].purl(), "pkg:pypi/httpx@0.27.2");
+
+        let gemfile = "GEM\n  specs:\n    rails (7.1.3)\n      activesupport (= 7.1.3)\n    rack (3.0.9)\nPLATFORMS\n  ruby\n";
+        let g = parse_gemfile_lock(gemfile, "Gemfile.lock");
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].purl(), "pkg:gem/rails@7.1.3");
+        assert_eq!(g[1].purl(), "pkg:gem/rack@3.0.9");
     }
 }
