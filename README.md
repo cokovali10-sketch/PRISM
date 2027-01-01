@@ -13,7 +13,7 @@
 
 </div>
 
-# PRISM v27.0.0
+# PRISM v28.0.0
 
 **One ~1.3 MB binary. Zero external dependencies. Local-first security, C/Linux audit, archive & binary inspection, desktop UX & MCP.**
 
@@ -86,6 +86,21 @@ prism suite all .
 
 ---
 
+## Real Multi-Repo Benchmark (8 Repositories, 443 Files)
+
+Measured with `prism bench <repo> --json` on Windows x86_64 (release build). See [docs/benchmarks-v28.md](docs/benchmarks-v28.md).
+
+| Repository | Files | `scan_ms` | `files/s` | Security | Quality | Findings |
+|---|---:|---:|---:|---:|---:|---:|
+| `PRISM` | 88 | 30.98 ms | **2,840.6** | 100 | 100 | 1 |
+| `MCPDiet` | 18 | 17.29 ms | 1,040.9 | 100 | 100 | 0 |
+| `Vellum` | 32 | 28.64 ms | 1,117.5 | 100 | 100 | 0 |
+| `NanoContainer` | 73 | 48.08 ms | 1,518.5 | 91 | 98 | 5 |
+| `AegisX-` | 126 | 148.98 ms | 845.8 | 92 | 100 | 7 |
+| `RetroTerm` | 12 | 15.08 ms | 795.8 | 100 | 99 | 1 |
+| `MockPulse` | 48 | 177.10 ms | 271.0 | 100 | 100 | 0 |
+| `AgentMesh` | 46 | 44.82 ms | 1,026.4 | 100 | 100 | 0 |
+
 ## Architecture Pipeline
 
 <p align="center">
@@ -111,7 +126,7 @@ prism suite all .
 ## Key Features (v27.0.0)
 
 - **Multi-Language Comment Lexer & `OnceLock` Aho-Corasick Secrets (`lex_strip.rs`, `secret_rules.rs`)**:
-  - Strips comments (preserving strings & exact line numbers) for Python, JS/TS, Go, Shell, and YAML before SAST/secret passes, while preserving comment checks for `TODO:` and AI-safety prompt-injections.
+  - Strips comments (preserving strings & exact line numbers) for Python, JS/TS, Go, Shell, and YAML before SAST/secret passes, while preserving comment checks for debt markers and AI-safety prompt-injections.
   - Lazily compiled single-pass **Aho-Corasick** automaton scans **27+ provider token prefixes** at **~2,795 files/s**.
 - **WASM, Go `go.buildinfo`, Curated Offline Advisories & Packaging (`wasm_go.rs`, `advisory_db.rs`, `packaging/`)**:
   - WebAssembly section inspector (`imports`/`exports`/`memory`/`code`), Go `go.buildinfo` detection, curated offline CVE baseline (combined with `--advisories`).

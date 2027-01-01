@@ -208,6 +208,7 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
         </div>
       </div>
       <div class="sub" id="s-meta">Ready to scan</div>
+      <div class="sub" id="s-diff"></div>
       <div class="spark-wrap" id="sparkline"></div>
     </div>
     <div class="kpi-grid">
@@ -334,6 +335,7 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
 
 <script>
 let last = null;
+let prevFingerprints = null;
 let activeFinding = null;
 const HIST_KEY = 'prism_scan_history_v1';
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -479,7 +481,19 @@ async function rescan(){
   const p = document.getElementById('preset').value;
   document.getElementById('dl-sarif').href = '/api/export?format=sarif&preset=' + encodeURIComponent(p);
   document.getElementById('dl-md').href = '/api/export?format=md&preset=' + encodeURIComponent(p);
-  last = await fetch('/api/scan?preset='+encodeURIComponent(p)).then(r=>r.json());
+  const next = await fetch('/api/scan?preset='+encodeURIComponent(p)).then(r=>r.json());
+  const nextSet = new Set((next.findings || []).map(f => f.fingerprint || `${f.rule_id}:${f.file}:${f.line}`));
+  const diffEl = document.getElementById('s-diff');
+  if (prevFingerprints && diffEl) {
+    let added = 0, fixed = 0;
+    nextSet.forEach(k => { if (!prevFingerprints.has(k)) added++; });
+    prevFingerprints.forEach(k => { if (!nextSet.has(k)) fixed++; });
+    diffEl.textContent = `vs prev scan: +${added} new · -${fixed} fixed`;
+  } else if (diffEl) {
+    diffEl.textContent = 'Baseline scan recorded';
+  }
+  prevFingerprints = nextSet;
+  last = next;
   recordHistory(last);
   render();
 }
