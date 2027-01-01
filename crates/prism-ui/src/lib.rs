@@ -16,375 +16,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
-const GLASS_HTML: &str = r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PRISM — Universal Glass Scanner</title>
-<style>
-  :root {
-    --bg: #060911;
-    --glass: rgba(255, 255, 255, 0.055);
-    --glass-strong: rgba(255, 255, 255, 0.09);
-    --border: rgba(255, 255, 255, 0.14);
-    --text: #eef3fb;
-    --muted: rgba(226, 232, 240, 0.62);
-    --cyan: #38bdf8;
-    --violet: #a78bfa;
-    --emerald: #34d399;
-    --amber: #fbbf24;
-    --rose: #fb7185;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    min-height: 100vh;
-    overflow-x: hidden;
-    padding: 28px;
-    position: relative;
-  }
-  /* Ambient Aurora Orbs for Glass Refraction */
-  .orb {
-    position: fixed; border-radius: 50%; filter: blur(95px); opacity: 0.42;
-    pointer-events: none; z-index: 0;
-  }
-  .orb-1 { width: 460px; height: 460px; background: radial-gradient(circle, #0ea5e9, transparent 70%); top: -120px; left: -100px; }
-  .orb-2 { width: 520px; height: 520px; background: radial-gradient(circle, #8b5cf6, transparent 70%); bottom: -140px; right: -80px; }
-  .orb-3 { width: 360px; height: 360px; background: radial-gradient(circle, #10b981, transparent 70%); top: 38%; left: 45%; opacity: 0.22; }
-
-  .shell { position: relative; z-index: 1; max-width: 1220px; margin: 0 auto; }
-  .glass {
-    background: var(--glass);
-    backdrop-filter: blur(22px) saturate(150%);
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.16);
-  }
-  header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 18px 24px; margin-bottom: 20px; gap: 16px; flex-wrap: wrap;
-  }
-  .brand { display: flex; align-items: center; gap: 14px; }
-  .logo {
-    width: 42px; height: 42px; border-radius: 13px;
-    background: linear-gradient(135deg, var(--cyan), var(--violet));
-    display: grid; place-items: center; font-weight: 900; font-size: 18px; color: #060911;
-    box-shadow: 0 8px 24px rgba(56,189,248,0.35);
-  }
-  h1 { font-size: 20px; font-weight: 700; letter-spacing: 0.6px; }
-  .sub { font-size: 12px; color: var(--muted); }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-  .tab {
-    background: transparent; color: var(--muted); border: 1px solid transparent;
-    padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
-    transition: all 0.2s ease;
-  }
-  .tab:hover { color: var(--text); background: rgba(255,255,255,0.06); }
-  .tab.active {
-    color: var(--text); background: var(--glass-strong);
-    border-color: rgba(56,189,248,0.55); box-shadow: 0 0 20px rgba(56,189,248,0.18);
-  }
-
-  .hero-grid { display: grid; grid-template-columns: 280px 1fr; gap: 18px; margin-bottom: 20px; }
-  @media (max-width: 820px) { .hero-grid { grid-template-columns: 1fr; } }
-
-  .score-card { padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-  .ring {
-    width: 132px; height: 132px; border-radius: 50%;
-    display: grid; place-items: center; position: relative;
-    background: conic-gradient(var(--cyan) calc(var(--pct, 0) * 1%), rgba(255,255,255,0.08) 0);
-  }
-  .ring::before {
-    content: ""; position: absolute; inset: 11px; border-radius: 50%;
-    background: rgba(10, 14, 24, 0.88); border: 1px solid var(--border);
-  }
-  .ring-val { position: relative; z-index: 1; text-align: center; }
-  .ring-val .num { font-size: 32px; font-weight: 800; line-height: 1; }
-  .ring-val .gr { font-size: 12px; color: var(--cyan); font-weight: 700; margin-top: 4px; }
-
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
-  .kpi { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; }
-  .kpi .lbl { font-size: 12px; color: var(--muted); }
-  .kpi .val { font-size: 28px; font-weight: 700; margin-top: 8px; }
-  .kpi .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
-
-  .controls {
-    display: flex; gap: 10px; padding: 14px 18px; margin-bottom: 18px; flex-wrap: wrap; align-items: center;
-  }
-  input, select, button {
-    background: rgba(255,255,255,0.06); color: var(--text);
-    border: 1px solid var(--border); border-radius: 12px;
-    padding: 9px 14px; font-size: 13px; outline: none;
-  }
-  input:focus, select:focus { border-color: var(--cyan); }
-  button.primary {
-    background: linear-gradient(135deg, rgba(56,189,248,0.85), rgba(167,139,250,0.85));
-    color: #060911; font-weight: 700; border: none; cursor: pointer;
-    padding: 9px 18px; transition: transform 0.15s ease, opacity 0.15s ease;
-  }
-  button.primary:hover { transform: translateY(-1px); opacity: 0.95; }
-  button.ghost { cursor: pointer; }
-  button.ghost:hover { border-color: var(--cyan); }
-
-  .panel { padding: 20px; margin-bottom: 20px; overflow-x: auto; }
-  .hidden { display: none; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid rgba(255,255,255,0.07); vertical-align: top; }
-  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
-  tr:last-child td { border-bottom: none; }
-  .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; display: inline-block; }
-  .sev-critical, .sev-high { color: var(--rose); background: rgba(251,113,133,0.16); border: 1px solid rgba(251,113,133,0.35); }
-  .sev-medium { color: var(--amber); background: rgba(251,191,36,0.15); border: 1px solid rgba(251,191,36,0.35); }
-  .sev-low, .sev-info { color: var(--emerald); background: rgba(52,211,153,0.14); border: 1px solid rgba(52,211,153,0.32); }
-  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: var(--muted); }
-
-  .heat-grid { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 14px; }
-  .heat-cell { width: 22px; height: 22px; border-radius: 5px; transition: transform 0.15s; }
-  .heat-cell:hover { transform: scale(1.25); }
-</style>
-</head>
-<body>
-<div class="orb orb-1"></div>
-<div class="orb orb-2"></div>
-<div class="orb orb-3"></div>
-
-<div class="shell">
-  <header class="glass">
-    <div class="brand">
-      <div class="logo">P</div>
-      <div>
-        <h1>PRISM</h1>
-        <div class="sub">Universal Glass Scanner · Math &amp; Physics Core · Zero Dependencies</div>
-      </div>
-    </div>
-    <div class="tabs">
-      <button class="tab active" data-tab="findings">Findings</button>
-      <button class="tab" data-tab="graph">Graph &amp; PageRank</button>
-      <button class="tab" data-tab="sca">SCA / SBOM</button>
-      <button class="tab" data-tab="logs">Log Signals</button>
-      <button class="tab" data-tab="math">Entropy Heatmap</button>
-      <button class="tab" data-tab="web">Web / URL</button>
-      <button class="tab" data-tab="env">Environment</button>
-    </div>
-  </header>
-
-  <div class="hero-grid">
-    <div class="glass score-card">
-      <div class="ring" id="ring" style="--pct:0">
-        <div class="ring-val">
-          <div class="num" id="s-score">--</div>
-          <div class="gr" id="s-grade">GRADE --</div>
-        </div>
-      </div>
-      <div class="sub" id="s-meta">Ready to scan</div>
-    </div>
-    <div class="kpi-grid">
-      <div class="glass kpi"><div class="lbl">Files Scanned</div><div class="val" id="s-files">0</div><div class="hint">Recursive target scan</div></div>
-      <div class="glass kpi"><div class="lbl">Critical / High</div><div class="val" style="color:var(--rose)" id="s-crit">0</div><div class="hint">Immediate attention</div></div>
-      <div class="glass kpi"><div class="lbl">Medium</div><div class="val" style="color:var(--amber)" id="s-med">0</div><div class="hint">Hardening advised</div></div>
-      <div class="glass kpi"><div class="lbl">Low / Info</div><div class="val" style="color:var(--emerald)" id="s-low">0</div><div class="hint">Quality &amp; debt</div></div>
-    </div>
-  </div>
-
-  <!-- FINDINGS TAB -->
-  <section id="tab-findings">
-    <div class="glass controls">
-      <select id="preset">
-        <option value="full">Preset: Full (All 6 Analyzers)</option>
-        <option value="security">Preset: Security</option>
-        <option value="quick">Preset: Quick (Secrets &amp; Config)</option>
-      </select>
-      <select id="sev">
-        <option value="">All severities</option>
-        <option value="critical">Critical</option>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
-        <option value="info">Info</option>
-      </select>
-      <input id="q" style="flex:1;min-width:180px" placeholder="Search file, rule, or issue...">
-      <button class="primary" id="rescan">Rescan</button>
-      <a id="dl-sarif" href="/api/export?format=sarif" download="prism.sarif" style="text-decoration:none"><button class="ghost" type="button">SARIF</button></a>
-      <a id="dl-md" href="/api/export?format=md" download="prism-report.md" style="text-decoration:none"><button class="ghost" type="button">Markdown</button></a>
-    </div>
-    <div class="glass panel">
-      <table>
-        <thead><tr><th>Severity</th><th>Category</th><th>Rule</th><th>Location</th><th>Issue</th><th>Evidence (Redacted)</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- DEPENDENCY GRAPH TAB -->
-  <section id="tab-graph" class="hidden">
-    <div class="glass panel">
-      <h2 style="font-size:16px;margin-bottom:6px">Graph Theory — Tarjan SCC Cycles &amp; PageRank Blast Radius</h2>
-      <div class="sub" id="graph-meta" style="margin-bottom:14px">Analyzing module imports...</div>
-      <div id="graph-cycles" style="margin-bottom:16px"></div>
-      <table><thead><tr><th>File</th><th>PageRank Blast Radius</th></tr></thead><tbody id="graph-rows"></tbody></table>
-    </div>
-  </section>
-
-  <!-- SCA / SBOM TAB -->
-  <section id="tab-sca" class="hidden">
-    <div class="glass panel">
-      <h2 style="font-size:16px;margin-bottom:6px">SCA Lockfile Inventory &amp; CycloneDX 1.5 SBOM</h2>
-      <div class="sub" id="sca-meta" style="margin-bottom:14px">Loading dependency inventory...</div>
-      <table><thead><tr><th>Ecosystem</th><th>Package</th><th>Version</th><th>Source</th></tr></thead><tbody id="sca-rows"></tbody></table>
-    </div>
-  </section>
-
-  <!-- LOG SIGNALS TAB -->
-  <section id="tab-logs" class="hidden">
-    <div class="glass controls">
-      <input id="log-path" style="flex:1;min-width:240px" placeholder="Path to .log or .jsonl file">
-      <button class="primary" id="log-btn">Analyze Signals</button>
-    </div>
-    <div class="glass panel" id="log-out"><div class="sub">Runs FFT, Z-score anomaly detection, CUSUM change-point detection, and Shannon entropy on a log file.</div></div>
-  </section>
-
-  <!-- ENTROPY HEATMAP TAB -->
-  <section id="tab-math" class="hidden">
-    <div class="glass panel">
-      <h2 style="font-size:16px;margin-bottom:6px">Information Theory — Sliding Shannon Entropy</h2>
-      <div class="sub" id="entropy-meta">Computing byte distribution and 256-byte sliding entropy windows...</div>
-      <div class="heat-grid" id="heat-grid"></div>
-      <div class="sub" style="margin-top:14px">Scale: <span style="color:#38bdf8">Low (&lt;4.5)</span> · <span style="color:#a78bfa">Code/Text (4.5–6.5)</span> · <span style="color:#fbbf24">Dense (6.5–7.2)</span> · <span style="color:#fb7185">Packed/Secret (≥7.2)</span></div>
-    </div>
-  </section>
-
-  <!-- WEB / URL TAB -->
-  <section id="tab-web" class="hidden">
-    <div class="glass controls">
-      <input id="url-input" style="flex:1;min-width:240px" placeholder="http://127.0.0.1:8788 (authorized HTTP target)">
-      <button class="primary" id="url-scan-btn">Audit Headers</button>
-    </div>
-    <div class="glass panel" id="web-out"><div class="sub">Enter an authorized <code>http://</code> URL to inspect security headers, CORS, and server banner exposure.</div></div>
-  </section>
-
-  <!-- ENVIRONMENT TAB -->
-  <section id="tab-env" class="hidden">
-    <div class="glass panel">
-      <h2 style="font-size:16px;margin-bottom:10px">Local Environment &amp; Sensitive Variable Names</h2>
-      <div class="sub" style="margin-bottom:12px">Only variable <strong>names</strong> are displayed — secret values are never exposed.</div>
-      <table><thead><tr><th>Key</th><th>Status</th></tr></thead><tbody id="env-rows"></tbody></table>
-    </div>
-  </section>
-</div>
-
-<script>
-let last = null;
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-
-document.querySelectorAll('.tab').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const id = btn.dataset.tab;
-    ['findings','graph','sca','logs','math','web','env'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t!==id));
-    if (id === 'graph') loadGraph();
-    if (id === 'sca') loadSca();
-    if (id === 'math') loadEntropy();
-    if (id === 'env') loadEnv();
-  };
-});
-
-function render(){
-  if (!last) return;
-  const s = last.summary;
-  document.getElementById('ring').style.setProperty('--pct', s.score);
-  document.getElementById('s-score').textContent = s.score;
-  document.getElementById('s-grade').textContent = 'GRADE ' + s.grade;
-  document.getElementById('s-meta').textContent = `${last.preset.toUpperCase()} · ${last.duration_ms} ms`;
-  document.getElementById('s-files').textContent = s.files_scanned;
-  document.getElementById('s-crit').textContent = s.critical + s.high;
-  document.getElementById('s-med').textContent = s.medium;
-  document.getElementById('s-low').textContent = s.low + s.info;
-
-  const sv = document.getElementById('sev').value;
-  const q = document.getElementById('q').value.trim().toLowerCase();
-  const list = last.findings.filter(f => (!sv || f.severity===sv) && (!q || f.file.toLowerCase().includes(q) || f.title.toLowerCase().includes(q) || f.rule_id.toLowerCase().includes(q)));
-  document.getElementById('rows').innerHTML = list.length ? list.map(f => // prism-ignore: PRISM-SAST-XSS
-    `<tr>
-    <td><span class="pill sev-${esc(f.severity)}">${esc(f.severity)}</span></td>
-    <td class="mono">${esc(f.category)}</td>
-    <td class="mono">${esc(f.rule_id)}</td>
-    <td class="mono">${esc(f.file)}:${f.line}</td>
-    <td>${esc(f.title)}</td>
-    <td class="mono">${esc(f.evidence)}</td>
-  </tr>`).join('') : '<tr><td colspan="6" class="sub">No findings match the current filter.</td></tr>';
-}
-
-async function rescan(){
-  const p = document.getElementById('preset').value;
-  document.getElementById('dl-sarif').href = '/api/export?format=sarif&preset=' + encodeURIComponent(p);
-  document.getElementById('dl-md').href = '/api/export?format=md&preset=' + encodeURIComponent(p);
-  last = await fetch('/api/scan?preset='+encodeURIComponent(p)).then(r=>r.json());
-  render();
-}
-
-async function loadGraph(){
-  const g = await fetch('/api/graph').then(r=>r.json());
-  document.getElementById('graph-meta').textContent = `Nodes: ${g.node_count} · Edges: ${g.edge_count} · Cycles: ${g.cycles.length}`;
-  document.getElementById('graph-cycles').innerHTML = g.cycles.length // prism-ignore: PRISM-SAST-XSS
-    ? g.cycles.map(c => `<div style="margin-bottom:6px"><span class="pill sev-high">CYCLE</span> <span class="mono">${esc(c.join(' → '))}</span></div>`).join('')
-    : '<span class="pill sev-low">NO CYCLES DETECTED</span>';
-  document.getElementById('graph-rows').innerHTML = g.top_nodes.map(n => `<tr><td class="mono">${esc(n.file)}</td><td><div style="display:flex;align-items:center;gap:10px"><div style="height:8px;width:${Math.max(4, Math.round(n.pagerank*400))}px;border-radius:4px;background:linear-gradient(90deg,var(--cyan),var(--violet))"></div><span class="mono">${(n.pagerank*100).toFixed(2)}%</span></div></td></tr>`).join(''); // prism-ignore: PRISM-SAST-XSS
-}
-
-async function loadEntropy(){
-  const d = await fetch('/api/entropy').then(r=>r.json());
-  document.getElementById('entropy-meta').textContent = `Global Shannon H = ${d.entropy.toFixed(4)} bits/byte · Diversity = ${(d.diversity*100).toFixed(1)}% · Windows = ${d.windows.length}`;
-  document.getElementById('heat-grid').innerHTML = d.windows.map(([off, h]) => { // prism-ignore: PRISM-SAST-XSS
-    const col = h >= 7.2 ? '#fb7185' : h >= 6.5 ? '#fbbf24' : h >= 4.5 ? '#a78bfa' : '#38bdf8';
-    return `<div class="heat-cell" title="offset ${off}: H=${h.toFixed(3)}" style="background:${col};opacity:${0.35 + (h/8)*0.65}"></div>`;
-  }).join('');
-}
-
-async function loadSca(){
-  const d = await fetch('/api/sca').then(r=>r.json());
-  document.getElementById('sca-meta').textContent = `Lockfiles: ${d.lockfiles_scanned} · Dependencies: ${d.dependency_count} · ${d.note}`;
-  document.getElementById('sca-rows').innerHTML = d.dependencies.length // prism-ignore: PRISM-SAST-XSS
-    ? d.dependencies.slice(0, 100).map(x => `<tr><td class="mono">${esc(x.ecosystem)}</td><td>${esc(x.name)}</td><td class="mono">${esc(x.version)}</td><td class="mono">${esc(x.source_file)}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="sub">No supported lockfiles found (Cargo.lock, package-lock.json, requirements.txt, go.sum).</td></tr>';
-}
-
-document.getElementById('log-btn').onclick = async () => {
-  const p = document.getElementById('log-path').value.trim();
-  if (!p) return;
-  const r = await fetch('/api/logs?path='+encodeURIComponent(p)).then(x=>x.json());
-  if (r.error) { document.getElementById('log-out').innerHTML = `<span class="pill sev-high">ERROR</span> <span class="mono">${esc(r.error)}</span>`; return; } // prism-ignore: PRISM-SAST-XSS
-  document.getElementById('log-out').innerHTML = `<div class="sub">File: <code>${esc(r.file)}</code> · Lines: ${r.total_lines} · Errors: ${r.error_lines} · Warnings: ${r.warn_lines} · Entropy: ${r.entropy_bits.toFixed(3)} bits/byte · Z-score spikes: [${r.zscore_spikes.join(', ')}] · CUSUM shifts: [${r.cusum_shifts.join(', ')}] · Dominant FFT bin: ${r.dominant_fft_bin ?? 'none'}</div>`; // prism-ignore: PRISM-SAST-XSS
-};
-
-async function loadEnv(){
-  const rows = await fetch('/api/env').then(r=>r.json());
-  document.getElementById('env-rows').innerHTML = rows.map(r => `<tr><td class="mono">${esc(r.name)}</td><td><span class="pill ${r.sensitive ? 'sev-high' : 'sev-low'}">${r.sensitive ? 'SENSITIVE' : 'STANDARD'}</span></td></tr>`).join(''); // prism-ignore: PRISM-SAST-XSS
-}
-
-document.getElementById('url-scan-btn').onclick = async () => {
-  const url = document.getElementById('url-input').value.trim();
-  if (!url) return;
-  const res = await fetch('/api/url-scan?url='+encodeURIComponent(url)).then(r=>r.json());
-  if (res.error) { document.getElementById('web-out').innerHTML = `<span class="pill sev-high">ERROR</span> <span class="mono">${esc(res.error)}</span>`; return; } // prism-ignore: PRISM-SAST-XSS
-  document.getElementById('web-out').innerHTML = `<table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody>` + // prism-ignore: PRISM-SAST-XSS
-    res.checks.map(c => `<tr><td>${esc(c.name)}</td><td><span class="pill ${c.ok ? 'sev-low' : 'sev-high'}">${c.ok ? 'PASS' : 'MISS'}</span></td><td class="mono">${esc(c.detail)}</td></tr>`).join('') +
-    `</tbody></table>`;
-};
-
-document.getElementById('rescan').onclick = rescan;
-document.getElementById('preset').onchange = rescan;
-document.getElementById('sev').onchange = render;
-document.getElementById('q').oninput = render;
-rescan();
-</script>
-</body>
-</html>
-"#;
+mod dashboard;
+use dashboard::GLASS_HTML;
 
 pub fn serve_ui(target: &Path, port: u16) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", port);
@@ -404,6 +37,18 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
     let (path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
     match path {
         "/" | "/index.html" => ("200 OK", "text/html; charset=utf-8", GLASS_HTML.to_string()),
+        "/api/snippet" => {
+            let rel = qparam(query, "file").unwrap_or_default();
+            let line: usize = qparam(query, "line")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1)
+                .max(1);
+            let ctx: usize = qparam(query, "ctx")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(4)
+                .clamp(1, 20);
+            read_snippet_json(scan_path, &rel, line, ctx)
+        }
         "/api/scan" => {
             let preset = qparam(query, "preset").unwrap_or_else(|| "full".to_string());
             match scan_target(scan_path, &preset, None) {
@@ -539,6 +184,92 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
     }
 }
 
+fn read_snippet_json(
+    scan_path: &Path,
+    rel: &str,
+    target_line: usize,
+    ctx: usize,
+) -> (&'static str, &'static str, String) {
+    if rel.is_empty() {
+        return (
+            "400 Bad Request",
+            "application/json",
+            "{\"error\":\"missing file parameter\"}".to_string(),
+        );
+    }
+    let Ok(root) = std::fs::canonicalize(scan_path) else {
+        return (
+            "500 Internal Server Error",
+            "application/json",
+            "{\"error\":\"failed to canonicalize workspace root\"}".to_string(),
+        );
+    };
+    let candidate = root.join(rel);
+    let Ok(canon) = std::fs::canonicalize(&candidate) else {
+        return (
+            "404 Not Found",
+            "application/json",
+            "{\"error\":\"file not found\"}".to_string(),
+        );
+    };
+    if !canon.starts_with(&root) || !canon.is_file() {
+        return (
+            "403 Forbidden",
+            "application/json",
+            "{\"error\":\"path outside scanned root is forbidden\"}".to_string(),
+        );
+    }
+    let Ok(meta) = std::fs::metadata(&canon) else {
+        return (
+            "500 Internal Server Error",
+            "application/json",
+            "{\"error\":\"failed to read metadata\"}".to_string(),
+        );
+    };
+    if meta.len() > 2 * 1024 * 1024 {
+        return (
+            "413 Payload Too Large",
+            "application/json",
+            "{\"error\":\"file exceeds 2 MB snippet limit\"}".to_string(),
+        );
+    }
+    let Ok(content) = std::fs::read_to_string(&canon) else {
+        return (
+            "415 Unsupported Media Type",
+            "application/json",
+            "{\"error\":\"file is not valid UTF-8 text\"}".to_string(),
+        );
+    };
+
+    let start = target_line.saturating_sub(ctx).max(1);
+    let end = target_line.saturating_add(ctx);
+    let items: Vec<String> = content
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, text)| {
+            let no = idx + 1;
+            if no < start || no > end {
+                return None;
+            }
+            Some(format!(
+                "{{\"no\":{},\"highlight\":{},\"text\":\"{}\"}}",
+                no,
+                no == target_line,
+                json_escape(text)
+            ))
+        })
+        .collect();
+    (
+        "200 OK",
+        "application/json",
+        format!(
+            "{{\"file\":\"{}\",\"line\":{},\"lines\":[{}]}}",
+            json_escape(rel),
+            target_line,
+            items.join(",")
+        ),
+    )
+}
 fn collect_sample_bytes(path: &Path, out: &mut Vec<u8>, limit: usize) {
     if out.len() >= limit {
         return;
@@ -793,6 +524,20 @@ mod tests {
         assert_eq!(st, "200 OK");
         assert!(ct.contains("text/html"));
         assert!(body.contains("backdrop-filter"));
+        assert!(body.contains("Ctrl+K"));
+        assert!(body.contains("snippet-modal"));
+        assert!(body.contains("sparkline"));
+        assert!(body.contains("theme-toggle"));
+
+        let (st_sn_bad, _, _) =
+            dispatch("/api/snippet?file=../../etc/passwd&line=1", Path::new("."));
+        assert!(st_sn_bad == "403 Forbidden" || st_sn_bad == "404 Not Found");
+
+        let (st_sn_ok, _, body_sn_ok) =
+            dispatch("/api/snippet?file=Cargo.toml&line=1&ctx=2", Path::new("."));
+        assert_eq!(st_sn_ok, "200 OK");
+        assert!(body_sn_ok.contains("\"highlight\":true"));
+        assert!(body_sn_ok.contains("\"lines\":["));
 
         let (st2, _, body2) = dispatch("/api/scan?preset=quick", Path::new("."));
         assert_eq!(st2, "200 OK");
