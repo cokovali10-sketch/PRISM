@@ -6,14 +6,14 @@
   <a href="https://github.com/cokovali10-sketch/PRISM/releases"><img src="https://img.shields.io/github/v/release/cokovali10-sketch/PRISM?style=flat-square&color=10b981" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
   <img src="https://img.shields.io/badge/dependencies-0-22d3ee?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-96%20passed-34d399?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-102%20passed-34d399?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/self--audit-100%2F100%20A-10b981?style=flat-square" alt="Self Audit" />
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
 </div>
 
-# PRISM v19.0.0
+# PRISM v23.0.0
 
 **One ~1.3 MB binary. Zero external dependencies. Local-first security, C/Linux audit, archive & binary inspection, desktop UX & MCP.**
 
@@ -108,15 +108,24 @@ prism suite all .
 
 ---
 
-## Key Features (v19.0.0)
+## Key Features (v23.0.0)
 
+- **IDE & CI Integration (`--format vscode|gnu`, `prism init --hooks`)**:
+  - Compact `file:line:1: severity: [RULE-ID] title` output for VS Code, Neovim, Vim quickfix, and CI annotations.
+  - `prism init . --hooks` installs a lightweight `.git/hooks/pre-commit` security gate alongside `prism.toml` and GitHub Actions SARIF workflow.
+- **Rust `unsafe` & Cloud/CI Audit (`rust_audit.rs`, `iac.rs`)**:
+  - `PRISM-RUST-TRANSMUTE`, `PRISM-RUST-SHELL`, `PRISM-RUST-BIND-ALL`, and informational `PRISM-RUST-UNSAFE` (respects `#[cfg(test)]` masking).
+  - Kubernetes `hostPath`, Terraform wildcard IAM (`actions = ["*"]`), GitHub Actions `${{ github.event.* }}` script injection, Docker Compose (`docker.sock`, `host`, `SYS_ADMIN`).
+- **Supply Chain & Lockfiles (`sca.rs`)**:
+  - **7 lockfile formats** (`Cargo.lock`, `package-lock.json`, `requirements.txt`, `go.sum`, `poetry.lock`, `uv.lock`, `Gemfile.lock`) + CycloneDX 1.5 SBOM + **`PRISM-NPM-SCRIPT-RISK`** for suspicious `preinstall`/`postinstall` scripts in `package.json`.
 - **Desktop App & Glassmorphism UI (`prism-desktop`, `prism ui`)**:
   - Standalone `prism-desktop.exe` launcher (~770 KB, `windows_subsystem = "windows"`, auto-picks an open port `8788..=8798`).
   - Click any finding to open the **Code Snippet Inspector** (`/api/snippet` with strict `canonicalize()` path-traversal protection) with line highlighting and one-click `Copy Rule ID` / `Copy prism-ignore`.
   - **`Ctrl+K` Command Palette**, **Dark Glass / Light theme toggle**, and local scan history **SVG trend sparkline**.
-- **Binary Hardening & Static AV (`prism av`)**:
-  - **`ELF64 checksec`**: `PIE`, `NX`, `RELRO` (`none`/`partial`/`full`), `RWX_segments`, and heuristic `canary_hint`.
-  - **PE32/PE32+**: per-section Shannon entropy (packer indicator ≥ 7.2 bits/byte) and **RWX section detection** (`IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE`).
+- **Binary Hardening, Documents & Static AV (`prism av`)**:
+  - **`ELF64 checksec`**: `PIE`, `NX`, `RELRO` (`none`/`partial`/`full`), `RWX_segments`, **`DT_RPATH`/`DT_RUNPATH`**, and heuristic `canary_hint`.
+  - **PE32/PE32+**: per-section Shannon entropy (packer indicator ≥ 7.2 bits/byte), **RWX section detection**, and **process-injection API cluster** detection (`VirtualAllocEx` + `WriteProcessMemory` + `CreateRemoteThread` etc.).
+  - **Document Threat Inspector (`doc_scan.rs`)**: read-only **PDF** (`/JavaScript`, `/OpenAction`, `/Launch`, `/EmbeddedFile`), **Office OOXML** (`vbaProject.bin`, `xl/macrosheets/`, `activeX/`), and **SVG** (`<script>`, `onload=`, `<!ENTITY>` XXE).
   - **Mach-O 64-bit** section entropy, **JVM `.class`** constant-pool inspector, ASCII + UTF-16LE string intelligence.
 - **Incremental Intelligence (`--index`, `--checkpoint`, `--resume`, `--stream`)**:
   - Transactional `format=2` disk index storing complete lossless `Finding` records (atomic `.tmp.<pid>` + `sync_all()` + `rename()`).

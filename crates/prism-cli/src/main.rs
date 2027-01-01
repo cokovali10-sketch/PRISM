@@ -98,8 +98,8 @@ fn print_help() {
     println!(
         "PRISM {} — One scanner. Every target. Zero blind spots.\n\n\
 USAGE:\n\
-    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md|html] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
-    prism init [path] [--force]                           Create prism.toml and GitHub Actions CI workflow\n\
+    prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md|html|vscode|gnu] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
+    prism init [path] [--force] [--hooks]                 Create prism.toml, CI workflow, and optional pre-commit hook\n\
     prism fix [path] [--json]                             Preview safe read-only remediation suggestions (no writes)\n\
     prism badge [path] [--out prism-badge.svg]            Generate README security SVG badge\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
@@ -141,6 +141,7 @@ fn cmd_init(args: &[String]) -> ExitCode {
         .map(String::as_str)
         .unwrap_or(".");
     let force = args.iter().any(|a| a == "--force");
+    let install_hooks = args.iter().any(|a| a == "--hooks");
     let root = Path::new(target);
 
     let toml_path = root.join("prism.toml");
@@ -178,6 +179,40 @@ fn cmd_init(args: &[String]) -> ExitCode {
             "Skipped existing {} (pass --force to overwrite)",
             wf_path.display()
         );
+    }
+
+    if install_hooks {
+        let hooks_dir = root.join(".git").join("hooks");
+        if hooks_dir.is_dir() {
+            let hook_path = hooks_dir.join("pre-commit");
+            let hook_body = "#!/usr/bin/env sh\n# PRISM pre-commit security gate (installed by `prism init --hooks`)\nif command -v prism >/dev/null 2>&1; then\n  prism scan . --preset security --format gnu\nelse\n  echo \"[prism] prism binary not on PATH; skipping pre-commit scan.\"\nfi\n";
+            if !hook_path.exists() || force {
+                if let Err(e) = fs::write(&hook_path, hook_body) {
+                    eprintln!("failed to write pre-commit hook: {}", e);
+                    return ExitCode::from(1);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = fs::metadata(&hook_path) {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o755);
+                        let _ = fs::set_permissions(&hook_path, perms);
+                    }
+                }
+                created.push(hook_path.display().to_string());
+            } else {
+                println!(
+                    "Skipped existing {} (pass --force to overwrite)",
+                    hook_path.display()
+                );
+            }
+        } else {
+            eprintln!(
+                "Warning: {} not found; initialize a git repo first to install pre-commit hook.",
+                hooks_dir.display()
+            );
+        }
     }
 
     if created.is_empty() {
@@ -465,6 +500,18 @@ fn cmd_scan(args: &[String]) -> ExitCode {
         "sarif" => println!("{}", report.to_sarif(VERSION)),
         "md" | "markdown" => print!("{}", report.to_markdown()),
         "html" => println!("{}", report.to_html(VERSION)),
+        "vscode" | "gnu" => {
+            for f in &report.findings {
+                println!(
+                    "{}:{}:1: {}: [{}] {}",
+                    f.file,
+                    f.line.max(1),
+                    f.severity.as_str(),
+                    f.rule_id,
+                    f.title
+                );
+            }
+        }
         _ => {
             println!(
                 "PRISM v{} | target={} | preset={} | security={}/100 ({}) | quality={}/100 ({}) | combined={}/100 ({}) | files={} | findings={} | {}ms",
