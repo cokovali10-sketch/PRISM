@@ -52,6 +52,10 @@ cargo build --release --workspace
 
 ## Quick Start
 
+<p align="center">
+  <img src="assets/demo.svg" alt="PRISM v19.0 Live CLI Demo" width="100%" />
+</p>
+
 ```bash
 # Audit current repo (or pass any target path)
 prism self-audit .
@@ -79,6 +83,12 @@ prism suite all .
 ```
 
 ---
+
+## Architecture Pipeline
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="PRISM v19.0 Zero-Dependency Architecture Pipeline" width="100%" />
+</p>
 
 ## Why PRISM?
 

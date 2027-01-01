@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" width="960" height="250" role="img" aria-label="PRISM Zero-Dependency Architecture Pipeline">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="50%" stop-color="#0b1222"/>
+      <stop offset="100%" stop-color="#090d19"/>
+    </linearGradient>
+    <linearGradient id="cyanV" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="emV" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .title { font: 700 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; letter-spacing: 1.6px; }
+      .node-t { font: 700 13px system-ui, -apple-system, Segoe UI, sans-serif; fill: #eef3fb; }
+      .node-s { font: 500 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; }
+      .badge { font: 700 10px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #34d399; }
+      .box { fill: rgba(255,255,255,0.045); stroke: rgba(148,163,184,0.28); stroke-width: 1.2; }
+      .flow { fill: none; stroke: url(#cyanV); stroke-width: 2; stroke-dasharray: 6 6; opacity: 0.85; }
+      @keyframes dash { to { stroke-dashoffset: -24; } }
+      @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+      .anim-dash { animation: dash 1.2s linear infinite; }
+      .anim-pulse { animation: pulse 2.2s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <rect width="960" height="250" rx="18" fill="url(#bg)"/>
+  <rect x="1" y="1" width="958" height="248" rx="17" fill="none" stroke="rgba(56,189,248,0.22)"/>
+
+  <text x="34" y="34" class="title">PRISM v19.0 · ZERO-DEPENDENCY LOCAL-FIRST PIPELINE (9 RUST CRATES)</text>
+  <circle cx="916" cy="29" r="5" fill="#34d399" class="anim-pulse" filter="url(#glow)"/>
+  <text x="860" y="33" class="badge">OFFLINE</text>
+
+  <!-- Node 1: Targets -->
+  <rect x="34" y="64" width="180" height="148" rx="14" class="box"/>
+  <rect x="34" y="64" width="180" height="4" rx="2" fill="#38bdf8"/>
+  <text x="50" y="92" class="node-t">1. Inputs</text>
+  <text x="50" y="114" class="node-s">• Source repos (git)</text>
+  <text x="50" y="133" class="node-s">• C / Linux kernel</text>
+  <text x="50" y="152" class="node-s">• PE / ELF / Mach-O</text>
+  <text x="50" y="171" class="node-s">• .zip/.jar/.war/.apk</text>
+  <text x="50" y="190" class="node-s">• Logs / SQLite / IaC</text>
+
+  <!-- Flow 1 -> 2 -->
+  <path d="M214 138 L266 138" class="flow anim-dash"/>
+  <circle r="3.5" fill="#22d3ee" filter="url(#glow)">
+    <animateMotion dur="1.4s" repeatCount="indefinite" path="M214 138 L266 138"/>
+  </circle>
+
+  <!-- Node 2: Incremental Index -->
+  <rect x="266" y="64" width="190" height="148" rx="14" class="box"/>
+  <rect x="266" y="64" width="190" height="4" rx="2" fill="#a78bfa"/>
+  <text x="282" y="92" class="node-t">2. Core Engine</text>
+  <text x="282" y="114" class="node-s">• format=2 disk index</text>
+  <text x="282" y="133" class="node-s">• atomic .tmp + sync</text>
+  <text x="282" y="152" class="node-s">• chunked streaming</text>
+  <text x="282" y="171" class="node-s">• cfg(test) masking</text>
+  <text x="282" y="190" class="node-s">• Tarjan + PageRank</text>
+
+  <!-- Flow 2 -> 3 -->
+  <path d="M456 138 L508 138" class="flow anim-dash"/>
+  <circle r="3.5" fill="#a78bfa" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.35s" repeatCount="indefinite" path="M456 138 L508 138"/>
+  </circle>
+
+  <!-- Node 3: Analyzers -->
+  <rect x="508" y="64" width="196" height="148" rx="14" class="box"/>
+  <rect x="508" y="64" width="196" height="4" rx="2" fill="#f472b6"/>
+  <text x="524" y="92" class="node-t">3. Deep Analyzers</text>
+  <text x="524" y="114" class="node-s">• 14 static analyzers</text>
+  <text x="524" y="133" class="node-s">• 12 C/Linux rules</text>
+  <text x="524" y="152" class="node-s">• ELF64 checksec</text>
+  <text x="524" y="171" class="node-s">• PE RWX &amp; entropy</text>
+  <text x="524" y="190" class="node-s">• JVM .class pool</text>
+
+  <!-- Flow 3 -> 4 -->
+  <path d="M704 138 L756 138" class="flow anim-dash"/>
+  <circle r="3.5" fill="#34d399" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.7s" repeatCount="indefinite" path="M704 138 L756 138"/>
+  </circle>
+
+  <!-- Node 4: Outputs -->
+  <rect x="756" y="64" width="170" height="148" rx="14" class="box"/>
+  <rect x="756" y="64" width="170" height="4" rx="2" fill="url(#emV)"/>
+  <text x="772" y="92" class="node-t">4. Interfaces</text>
+  <text x="772" y="114" class="node-s">• prism-desktop</text>
+  <text x="772" y="133" class="node-s">• 20 MCP tools</text>
+  <text x="772" y="152" class="node-s">• SARIF 2.1.0</text>
+  <text x="772" y="171" class="node-s">• Glass HTML / MD</text>
+  <text x="772" y="190" class="node-s">• SVG Badges</text>
+
+  <text x="34" y="232" class="node-s">0 external crates  ·  96/96 tests passing  ·  self-audit: 100/100 (A)  ·  0 findings in 21 ms</text>
+</svg>

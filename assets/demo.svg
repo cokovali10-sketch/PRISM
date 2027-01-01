@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 278" width="960" height="278" role="img" aria-label="PRISM v19.0 Live CLI Demo">
+  <defs>
+    <linearGradient id="tbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050810"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <style>
+      .mono { font: 500 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #cbd5e1; }
+      .prompt { fill: #38bdf8; font-weight: 700; }
+      .ok { fill: #34d399; font-weight: 700; }
+      .dim { fill: #64748b; }
+      .hi { fill: #f8fafc; font-weight: 600; }
+      .amb { fill: #fbbf24; }
+      @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+      @keyframes fadeIn1 { 0%, 10% { opacity: 0; } 14%, 100% { opacity: 1; } }
+      @keyframes fadeIn2 { 0%, 28% { opacity: 0; } 32%, 100% { opacity: 1; } }
+      @keyframes fadeIn3 { 0%, 48% { opacity: 0; } 52%, 100% { opacity: 1; } }
+      @keyframes fadeIn4 { 0%, 66% { opacity: 0; } 70%, 100% { opacity: 1; } }
+      .l1 { animation: fadeIn1 8s infinite; }
+      .l2 { animation: fadeIn2 8s infinite; }
+      .l3 { animation: fadeIn3 8s infinite; }
+      .l4 { animation: fadeIn4 8s infinite; }
+      .cursor { animation: blink 1s step-end infinite; }
+    </style>
+  </defs>
+
+  <rect width="960" height="278" rx="16" fill="url(#tbg)"/>
+  <rect x="1" y="1" width="958" height="276" rx="15" fill="none" stroke="rgba(56,189,248,0.22)"/>
+
+  <!-- Window header -->
+  <rect x="1" y="1" width="958" height="36" rx="15" fill="rgba(255,255,255,0.03)"/>
+  <circle cx="24" cy="19" r="5.5" fill="#fb7185"/>
+  <circle cx="42" cy="19" r="5.5" fill="#fbbf24"/>
+  <circle cx="60" cy="19" r="5.5" fill="#34d399"/>
+  <text x="480" y="23" text-anchor="middle" class="mono dim">prism — v19.0.0 (zero external dependencies)</text>
+
+  <!-- Line 1: self-audit command -->
+  <text x="28" y="70" class="mono"><tspan class="prompt">$</tspan> <tspan class="hi">prism self-audit .</tspan></text>
+  <text x="28" y="96" class="mono l1">PRISM v19.0.0 | preset=full | <tspan class="ok">security=100/100 (A)</tspan> | <tspan class="ok">quality=100/100 (A)</tspan> | <tspan class="ok">combined=100/100 (A)</tspan> | files=75 | <tspan class="ok">findings=0</tspan> | 21ms</text>
+
+  <!-- Line 2: ELF checksec -->
+  <text x="28" y="132" class="mono l2"><tspan class="prompt">$</tspan> <tspan class="hi">prism av ./target/release/prism</tspan></text>
+  <text x="28" y="156" class="mono l2 dim">  format=<tspan class="hi">ELF64 LE</tspan>  |  ELF64 checksec: <tspan class="ok">PIE=true NX=true RELRO=full RWX_segments=0</tspan></text>
+
+  <!-- Line 3: Archive -->
+  <text x="28" y="192" class="mono l3"><tspan class="prompt">$</tspan> <tspan class="hi">prism archive ./app.jar</tspan></text>
+  <text x="28" y="216" class="mono l3 dim">  [ZIP] read-only (no extraction)  |  JVM .class pool check  |  <tspan class="amb">CompletenessStatus</tspan> per entry</text>
+
+  <!-- Line 4: Desktop -->
+  <text x="28" y="250" class="mono l4"><tspan class="prompt">$</tspan> <tspan class="hi">prism-desktop</tspan> <tspan class="dim"># launches Glass UI (~770 KB) · Ctrl+K · Code Inspector · Dark/Light</tspan> <tspan class="prompt cursor">▌</tspan></text>
+</svg>
