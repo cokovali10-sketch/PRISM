@@ -270,6 +270,84 @@ pub fn analyze_elf64_sections(bytes: &[u8]) -> Vec<PeSectionInfo> {
     out
 }
 
+/// Parse Mach-O 64-bit little-endian `LC_SEGMENT_64` sections and compute Shannon entropy.
+pub fn analyze_macho64_sections(bytes: &[u8]) -> Vec<PeSectionInfo> {
+    // MH_MAGIC_64 (little-endian: 0xfeedfacf -> cf fa ed fe)
+    if bytes.len() < 32 || &bytes[0..4] != b"\xcf\xfa\xed\xfe" {
+        return Vec::new();
+    }
+    let ncmds = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+    let mut off = 32usize;
+    let mut out = Vec::new();
+
+    for _ in 0..ncmds.min(64) {
+        if off + 8 > bytes.len() {
+            break;
+        }
+        let cmd = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+        let cmdsize = u32::from_le_bytes([
+            bytes[off + 4],
+            bytes[off + 5],
+            bytes[off + 6],
+            bytes[off + 7],
+        ]) as usize;
+        if cmdsize < 8 || off + cmdsize > bytes.len() {
+            break;
+        }
+        // LC_SEGMENT_64 = 0x19
+        if cmd == 0x19 && cmdsize >= 72 {
+            let nsects = u32::from_le_bytes([
+                bytes[off + 64],
+                bytes[off + 65],
+                bytes[off + 66],
+                bytes[off + 67],
+            ]) as usize;
+            let mut sec_off = off + 72;
+            for _ in 0..nsects.min(32) {
+                if sec_off + 80 > off + cmdsize {
+                    break;
+                }
+                let name_end = bytes[sec_off..sec_off + 16]
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(16);
+                let name = String::from_utf8_lossy(&bytes[sec_off..sec_off + name_end]).to_string();
+                let size = u64::from_le_bytes([
+                    bytes[sec_off + 40],
+                    bytes[sec_off + 41],
+                    bytes[sec_off + 42],
+                    bytes[sec_off + 43],
+                    bytes[sec_off + 44],
+                    bytes[sec_off + 45],
+                    bytes[sec_off + 46],
+                    bytes[sec_off + 47],
+                ]) as usize;
+                let file_off = u32::from_le_bytes([
+                    bytes[sec_off + 48],
+                    bytes[sec_off + 49],
+                    bytes[sec_off + 50],
+                    bytes[sec_off + 51],
+                ]) as usize;
+                let end = file_off.saturating_add(size).min(bytes.len());
+                let entropy = if file_off < end && size > 0 {
+                    shannon_entropy(&bytes[file_off..end])
+                } else {
+                    0.0
+                };
+                out.push(PeSectionInfo {
+                    name,
+                    raw_size: size.min(u32::MAX as usize) as u32,
+                    entropy_bits: entropy,
+                    high_entropy_packed: size >= 256 && entropy >= 7.2,
+                });
+                sec_off += 80;
+            }
+        }
+        off += cmdsize;
+    }
+    out
+}
+
 /// Complete static antivirus intelligence report for a single file.
 #[derive(Debug, Clone)]
 pub struct AvReport {
@@ -463,6 +541,23 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
             notes.push(format!(
                 "High-entropy PE section(s) detected (possible packer/encryption): {}",
                 packed_sections.join(", ")
+            ));
+            if verdict == Verdict::CleanAccordingToAvailableEngines {
+                verdict = Verdict::HeuristicDetection;
+            }
+        }
+    }
+
+    if header.format == BinaryFormat::MachO {
+        let packed_macho: Vec<String> = analyze_macho64_sections(sample)
+            .into_iter()
+            .filter(|s| s.high_entropy_packed)
+            .map(|s| format!("{} ({:.2}b)", s.name, s.entropy_bits))
+            .collect();
+        if !packed_macho.is_empty() {
+            notes.push(format!(
+                "High-entropy Mach-O 64 section(s) detected (possible packer/encryption): {}",
+                packed_macho.join(", ")
             ));
             if verdict == Verdict::CleanAccordingToAvailableEngines {
                 verdict = Verdict::HeuristicDetection;

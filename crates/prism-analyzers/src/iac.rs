@@ -13,6 +13,9 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
     let is_tf = file_name.ends_with(".tf");
     let is_gha = lower_path.contains(".github/workflows/")
         && (file_name.ends_with(".yaml") || file_name.ends_with(".yml"));
+    let is_compose = file_name.contains("docker-compose")
+        || file_name == "compose.yml"
+        || file_name == "compose.yaml";
 
     for (idx, line) in content.lines().enumerate() {
         let lineno = idx + 1;
@@ -22,6 +25,48 @@ pub fn analyze_iac(rel_path: &str, content: &str) -> Vec<Finding> {
         }
         let lower = trimmed.to_ascii_lowercase();
         let preview: String = trimmed.chars().take(80).collect();
+
+        if is_compose {
+            if lower.contains("docker.sock") {
+                push(
+                    &mut out,
+                    "PRISM-DOCKER-SOCK",
+                    Severity::Critical,
+                    Confidence::High,
+                    "Docker Compose mounts host docker.sock (container escape risk)",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Avoid mounting /var/run/docker.sock into containers; use a restricted API proxy.",
+                );
+            }
+            if lower.contains("network_mode:") && lower.contains("host") {
+                push(
+                    &mut out,
+                    "PRISM-DOCKER-HOSTNET",
+                    Severity::High,
+                    Confidence::High,
+                    "Docker Compose service uses network_mode: host",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Use isolated bridge networks and publish only required ports.",
+                );
+            }
+            if lower.contains("sys_admin") {
+                push(
+                    &mut out,
+                    "PRISM-DOCKER-SYSADMIN",
+                    Severity::High,
+                    Confidence::High,
+                    "Docker Compose grants SYS_ADMIN Linux capability",
+                    rel_path,
+                    lineno,
+                    &preview,
+                    "Remove CAP_SYS_ADMIN and grant only least-privilege capabilities.",
+                );
+            }
+        }
 
         if is_k8s {
             if lower.contains("privileged:") && lower.contains("true") {

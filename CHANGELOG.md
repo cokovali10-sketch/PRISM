@@ -1,5 +1,10 @@
 # Changelog
 
+## [14.0.0] - 2027-01-01
+### Added (Universal Scanners: Mach-O 64 & Docker Compose)
+- **Mach-O 64-bit section entropy analyzer** (`analyze_macho64_sections` in `prism-antivirus`): parses `LC_SEGMENT_64` load commands and flags high-entropy packed/encrypted sections (≥ 7.2 bits/byte), completing parity across **PE32/PE32+**, **ELF64**, and **Mach-O 64**.
+- **Docker Compose deep security audit** (`crates/prism-analyzers/src/iac.rs`): adds `PRISM-DOCKER-SOCK`, `PRISM-DOCKER-HOSTNET`, and `PRISM-DOCKER-SYSADMIN`.
+
 ## [13.0.0] - 2027-01-01
 ### Improved (Signal-to-Noise Revolution)
 - **Rust inline `#[cfg(test)]` block awareness** (`crates/prism-analyzers/src/lib.rs`): skips unit-test fixture blocks during default scans so test keys/snippets do not flood production findings.
