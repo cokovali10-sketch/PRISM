@@ -6,6 +6,7 @@
 //! - Bounded-buffer Shannon entropy & packing anomaly hints via `prism-math`.
 //! - Explicit verdict taxonomy that never equates "no detection" with "guaranteed safe".
 
+pub mod elf_checksec;
 pub mod engines;
 pub mod java_class;
 pub mod strings;
@@ -398,6 +399,42 @@ impl AvReport {
     }
 }
 
+/// Return names of PE sections marked both writable (`0x8000_0000`) and executable (`0x2000_0000`).
+pub fn find_pe_rwx_sections(bytes: &[u8]) -> Vec<String> {
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return Vec::new();
+    }
+    let pe_off = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+    if pe_off + 24 > bytes.len() || &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
+        return Vec::new();
+    }
+    let n_sections = u16::from_le_bytes([bytes[pe_off + 6], bytes[pe_off + 7]]) as usize;
+    let opt_sz = u16::from_le_bytes([bytes[pe_off + 20], bytes[pe_off + 21]]) as usize;
+    let sec_start = pe_off + 24 + opt_sz;
+    let mut out = Vec::new();
+    for i in 0..n_sections.min(64) {
+        let off = sec_start + i * 40;
+        if off + 40 > bytes.len() {
+            break;
+        }
+        let chars = u32::from_le_bytes([
+            bytes[off + 36],
+            bytes[off + 37],
+            bytes[off + 38],
+            bytes[off + 39],
+        ]);
+        const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+        const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
+        if (chars & IMAGE_SCN_MEM_EXECUTE) != 0 && (chars & IMAGE_SCN_MEM_WRITE) != 0 {
+            let name = String::from_utf8_lossy(&bytes[off..off + 8])
+                .trim_end_matches('\0')
+                .to_string();
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// Parse PE32/PE32+, ELF32/ELF64, or Mach-O binary headers from leading bytes.
 pub fn parse_binary_header(bytes: &[u8]) -> BinaryHeader {
     if bytes.len() >= 64 && &bytes[0..2] == b"MZ" {
@@ -532,6 +569,16 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if header.format == BinaryFormat::Pe {
+        let rwx = find_pe_rwx_sections(sample);
+        if !rwx.is_empty() {
+            notes.push(format!(
+                "Writable+executable (RWX) PE section(s) detected: {}",
+                rwx.join(", ")
+            ));
+            if verdict != Verdict::ConfirmedDetection {
+                verdict = Verdict::Suspicious;
+            }
+        }
         let packed_sections: Vec<String> = analyze_pe_sections(sample)
             .into_iter()
             .filter(|s| s.high_entropy_packed)
@@ -566,6 +613,12 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if header.format == BinaryFormat::Elf {
+        if let Some(cs) = elf_checksec::analyze_elf64_checksec(sample) {
+            notes.push(format!("ELF64 checksec: {}", cs.summary()));
+            if cs.rwx_segments > 0 && verdict != Verdict::ConfirmedDetection {
+                verdict = Verdict::Suspicious;
+            }
+        }
         let packed_elf: Vec<String> = analyze_elf64_sections(sample)
             .into_iter()
             .filter(|s| s.high_entropy_packed)

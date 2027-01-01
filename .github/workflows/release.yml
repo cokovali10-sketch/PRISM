@@ -39,14 +39,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release binaries
         run: cargo build --release --bin prism --bin prism-desktop
-      - name: Rename artifacts
+      - name: Rename artifacts and generate SHA256SUMS
         shell: bash
         run: |
           cp "${{ matrix.bin }}" "${{ matrix.asset }}"
           cp "${{ matrix.desktop_bin }}" "${{ matrix.desktop_asset }}"
+          (sha256sum "${{ matrix.asset }}" "${{ matrix.desktop_asset }}" || shasum -a 256 "${{ matrix.asset }}" "${{ matrix.desktop_asset }}") > "${{ matrix.asset }}.sha256"
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ matrix.asset }}
             ${{ matrix.desktop_asset }}
+            ${{ matrix.asset }}.sha256
