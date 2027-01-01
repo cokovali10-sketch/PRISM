@@ -6,13 +6,13 @@
   <a href="https://github.com/cokovali10-sketch/PRISM/releases"><img src="https://img.shields.io/github/v/release/cokovali10-sketch/PRISM?style=flat-square&color=10b981" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2021-orange?style=flat-square&logo=rust" alt="Rust 2021" />
   <img src="https://img.shields.io/badge/dependencies-0-22d3ee?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-90%20passed-34d399?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-92%20passed-34d399?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
 </div>
 
-# PRISM v12.3.0
+# PRISM v16.0.0
 
 **One ~1.2 MB binary. Zero external dependencies. Local-first security, C/Linux audit, archive inspection, cache intelligence & MCP.**
 

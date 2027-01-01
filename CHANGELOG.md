@@ -1,5 +1,9 @@
 # Changelog
 
+## [16.0.0] - 2027-01-01
+### Docs & Polish
+- Synced `README.md`, `assets/hero.svg`, and GitHub profile showcase to **`v16.0.0`**: 12 C/Linux rules (17 differential CVE pairs), PE32/PE32+ + ELF64 + Mach-O 64 section entropy, JVM `.class` inspector, ASCII + UTF-16LE binary strings, Docker Compose deep audit, signal-to-noise precision filters, targeted `prism-ignore: <RULE-ID>`, and **92/92 tests**.
+
 ## [15.0.0] - 2027-01-01
 ### Added (Expanded C/Linux Security Rules)
 - **Rule 11: `PRISM-C-TEMP-RACE`**: flags TOCTOU-vulnerable `tmpnam()`, `tempnam()`, and `mktemp()` calls (recommends `mkstemp()` / `O_CREAT | O_EXCL`).
