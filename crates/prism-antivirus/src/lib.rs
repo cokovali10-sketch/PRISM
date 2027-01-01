@@ -9,6 +9,7 @@
 pub mod doc_scan;
 pub mod elf_checksec;
 pub mod engines;
+pub mod firmware;
 pub mod java_class;
 pub mod strings;
 
@@ -693,6 +694,38 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
             verdict = Verdict::Suspicious;
         } else if verdict == Verdict::CleanAccordingToAvailableEngines {
             verdict = Verdict::HeuristicDetection;
+        }
+    }
+
+    // Firmware / overlay magic carving (read-only, non-zero offsets only).
+    if matches!(
+        header.format,
+        BinaryFormat::Pe | BinaryFormat::Elf | BinaryFormat::MachO | BinaryFormat::Unknown
+    ) && !label.to_ascii_lowercase().ends_with(".rs")
+        && !label.to_ascii_lowercase().ends_with(".md")
+    {
+        let carved = firmware::scan_embedded_regions(sample);
+        if !carved.is_empty() {
+            let summary: Vec<String> = carved
+                .iter()
+                .take(8)
+                .map(|r| format!("{}@0x{:x}", r.format, r.offset))
+                .collect();
+            notes.push(format!(
+                "Embedded format signature(s) carved ({} found): {}",
+                carved.len(),
+                summary.join(", ")
+            ));
+            if carved.iter().any(|r| r.format == "PEM-KEY") {
+                matches.push((
+                    "AV-EMBED-PEM-KEY".to_string(),
+                    "suspicious".to_string(),
+                    "Embedded PEM private key marker found inside binary (redacted)".to_string(),
+                ));
+                if verdict != Verdict::ConfirmedDetection {
+                    verdict = Verdict::Suspicious;
+                }
+            }
         }
     }
 
