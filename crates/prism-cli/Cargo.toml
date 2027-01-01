@@ -8,6 +8,10 @@ license.workspace = true
 name = "prism"
 path = "src/main.rs"
 
+[[bin]]
+name = "prism-desktop"
+path = "src/desktop_main.rs"
+
 [dependencies]
 prism-core = { path = "../prism-core" }
 prism-math = { path = "../prism-math" }
