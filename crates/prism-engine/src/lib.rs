@@ -5,6 +5,7 @@ pub mod checkpoint;
 pub mod cross_layer;
 pub mod deflate;
 pub mod git_history;
+pub mod gzip;
 pub mod index;
 pub mod intelligence;
 pub mod limits;

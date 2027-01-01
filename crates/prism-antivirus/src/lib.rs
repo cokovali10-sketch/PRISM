@@ -11,6 +11,7 @@ pub mod elf_checksec;
 pub mod engines;
 pub mod firmware;
 pub mod java_class;
+pub mod pe_deep;
 pub mod strings;
 pub mod wasm_go;
 
@@ -599,6 +600,20 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if header.format == BinaryFormat::Pe {
+        if let Some(deep) = pe_deep::inspect_pe_deep(sample) {
+            notes.push(format!(
+                "PE deep: overlay={}B authenticode_header={} dll_hints=[{}]",
+                deep.overlay_bytes,
+                deep.has_authenticode_header,
+                deep.dll_hints.join(", ")
+            ));
+            if deep.overlay_bytes >= 64 * 1024 {
+                notes.push(format!(
+                    "Large trailing PE overlay ({} bytes) — inspect for embedded payload/installer",
+                    deep.overlay_bytes
+                ));
+            }
+        }
         let inj_apis = find_pe_injection_api_cluster(sample);
         if !inj_apis.is_empty() {
             matches.push((
@@ -640,6 +655,20 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if header.format == BinaryFormat::MachO {
+        let risky_ent = pe_deep::find_macho_risky_entitlements(sample);
+        if !risky_ent.is_empty() {
+            matches.push((
+                "AV-MACHO-ENTITLEMENT".to_string(),
+                "suspicious".to_string(),
+                format!(
+                    "Mach-O references risky entitlements: {}",
+                    risky_ent.join(", ")
+                ),
+            ));
+            if verdict != Verdict::ConfirmedDetection {
+                verdict = Verdict::Suspicious;
+            }
+        }
         let packed_macho: Vec<String> = analyze_macho64_sections(sample)
             .into_iter()
             .filter(|s| s.high_entropy_packed)

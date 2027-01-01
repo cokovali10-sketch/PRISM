@@ -113,6 +113,33 @@ pub fn inspect_document_bytes(file_name: &str, bytes: &[u8]) -> Vec<DocFinding> 
                 description: "SVG defines XML <!ENTITY> declaration (XXE risk)",
             });
         }
+        return out;
+    }
+
+    // 4. AndroidManifest.xml security flags
+    if lower_name.ends_with("androidmanifest.xml") {
+        let lower_txt = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+        if lower_txt.contains("android:debuggable=\"true\"") {
+            out.push(DocFinding {
+                rule_id: "DOC-APK-DEBUG",
+                severity: "suspicious",
+                description: "Android manifest enables android:debuggable=\"true\"",
+            });
+        }
+        if lower_txt.contains("android:usescleartexttraffic=\"true\"") {
+            out.push(DocFinding {
+                rule_id: "DOC-APK-CLEARTEXT",
+                severity: "heuristic",
+                description: "Android manifest permits cleartext HTTP traffic",
+            });
+        }
+        if lower_txt.contains("android:allowbackup=\"true\"") {
+            out.push(DocFinding {
+                rule_id: "DOC-APK-BACKUP",
+                severity: "heuristic",
+                description: "Android manifest enables android:allowBackup=\"true\"",
+            });
+        }
     }
 
     out

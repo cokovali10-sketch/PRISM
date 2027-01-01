@@ -85,10 +85,47 @@ pub fn scan_archive(path: &Path) -> Result<ArchiveReport, String> {
 
     if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") {
         Ok(parse_zip(&path.display().to_string(), &buf, &cats))
+    } else if buf.starts_with(b"\x1f\x8b\x08") {
+        match crate::gzip::gunzip_bounded(&buf, MAX_ARCHIVE_BYTES as usize) {
+            Ok(inflated) if is_tar(&inflated) => {
+                let mut rep = parse_tar(&path.display().to_string(), &inflated, &cats);
+                rep.format = "tar.gz".to_string();
+                Ok(rep)
+            }
+            Ok(inflated) => {
+                let mut rep = ArchiveReport {
+                    target: path.display().to_string(),
+                    format: "gzip".to_string(),
+                    entries_inspected: 1,
+                    fully_inspected: 0,
+                    unsupported_compression: 0,
+                    truncated: false,
+                    total_uncompressed_bytes: inflated.len() as u64,
+                    entries: Vec::new(),
+                    alerts: Vec::new(),
+                    findings: Vec::new(),
+                };
+                if let Ok(text) = std::str::from_utf8(&inflated) {
+                    rep.findings.extend(analyze_file(
+                        &format!("gzip://{}", path.display()),
+                        text,
+                        &cats,
+                    ));
+                    rep.fully_inspected = 1;
+                }
+                Ok(rep)
+            }
+            Err(crate::deflate::InflateError::OutputLimitExceeded) => {
+                Err("gzip payload exceeded memory safety limit (possible zip-bomb)".to_string())
+            }
+            Err(crate::deflate::InflateError::InvalidData(msg)) => {
+                Err(format!("invalid gzip archive: {}", msg))
+            }
+        }
     } else if is_tar(&buf) {
         Ok(parse_tar(&path.display().to_string(), &buf, &cats))
     } else {
-        Err("unsupported archive format (expected .zip or .tar)".to_string())
+        Err("unsupported archive format (expected .zip, .tar, or .tar.gz/.gz)".to_string())
     }
 }
 
