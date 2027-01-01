@@ -6,6 +6,7 @@
 //! - Bounded-buffer Shannon entropy & packing anomaly hints via `prism-math`.
 //! - Explicit verdict taxonomy that never equates "no detection" with "guaranteed safe".
 
+pub mod doc_scan;
 pub mod elf_checksec;
 pub mod engines;
 pub mod java_class;
@@ -399,6 +400,33 @@ impl AvReport {
     }
 }
 
+/// Heuristic check for Windows process-injection API name clusters in PE bytes.
+pub fn find_pe_injection_api_cluster(bytes: &[u8]) -> Vec<&'static str> {
+    const APIS: &[&str] = &[
+        "VirtualAllocEx",
+        "WriteProcessMemory",
+        "CreateRemoteThread",
+        "NtCreateThreadEx",
+        "QueueUserAPC",
+        "SetWindowsHookEx",
+        "URLDownloadToFile",
+    ];
+    let found: Vec<&'static str> = APIS
+        .iter()
+        .copied()
+        .filter(|api| {
+            let b = api.as_bytes();
+            bytes.windows(b.len()).any(|w| w == b)
+        })
+        .collect();
+    // Only flag as a cluster when 2+ high-risk APIs appear together to reduce false positives.
+    if found.len() >= 2 {
+        found
+    } else {
+        Vec::new()
+    }
+}
+
 /// Return names of PE sections marked both writable (`0x8000_0000`) and executable (`0x2000_0000`).
 pub fn find_pe_rwx_sections(bytes: &[u8]) -> Vec<String> {
     if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
@@ -569,6 +597,20 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     }
 
     if header.format == BinaryFormat::Pe {
+        let inj_apis = find_pe_injection_api_cluster(sample);
+        if !inj_apis.is_empty() {
+            matches.push((
+                "AV-PE-INJ-CLUSTER".to_string(),
+                "suspicious".to_string(),
+                format!(
+                    "PE references process-injection API cluster: {}",
+                    inj_apis.join(", ")
+                ),
+            ));
+            if verdict != Verdict::ConfirmedDetection {
+                verdict = Verdict::Suspicious;
+            }
+        }
         let rwx = find_pe_rwx_sections(sample);
         if !rwx.is_empty() {
             notes.push(format!(
@@ -615,6 +657,11 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     if header.format == BinaryFormat::Elf {
         if let Some(cs) = elf_checksec::analyze_elf64_checksec(sample) {
             notes.push(format!("ELF64 checksec: {}", cs.summary()));
+            if cs.has_rpath {
+                notes.push(
+                    "ELF64 uses legacy DT_RPATH (library hijack risk vs DT_RUNPATH)".to_string(),
+                );
+            }
             if cs.rwx_segments > 0 && verdict != Verdict::ConfirmedDetection {
                 verdict = Verdict::Suspicious;
             }
@@ -632,6 +679,20 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
             if verdict == Verdict::CleanAccordingToAvailableEngines {
                 verdict = Verdict::HeuristicDetection;
             }
+        }
+    }
+
+    // Document static inspection (PDF, Office OOXML macros, SVG active content/XXE).
+    for df in doc_scan::inspect_document_bytes(label, sample) {
+        matches.push((
+            df.rule_id.to_string(),
+            df.severity.to_string(),
+            df.description.to_string(),
+        ));
+        if df.severity == "suspicious" && verdict != Verdict::ConfirmedDetection {
+            verdict = Verdict::Suspicious;
+        } else if verdict == Verdict::CleanAccordingToAvailableEngines {
+            verdict = Verdict::HeuristicDetection;
         }
     }
 

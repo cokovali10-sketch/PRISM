@@ -36,9 +36,11 @@ Most tools do **one** thing and pull in hundreds of MB of runtimes. **PRISM** co
 irm https://raw.githubusercontent.com/cokovali10-sketch/PRISM/main/scripts/install.ps1 | iex
 ```
 
-**Linux / macOS:**
+**Linux / macOS (download, inspect, then run):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cokovali10-sketch/PRISM/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/cokovali10-sketch/PRISM/main/scripts/install.sh -o install.sh
+# Inspect install.sh, then run:
+sh install.sh
 ```
 
 Or build from source:

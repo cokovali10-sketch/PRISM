@@ -8,6 +8,8 @@ pub struct ElfChecksec {
     /// `"none"`, `"partial"`, or `"full"`.
     pub relro: &'static str,
     pub rwx_segments: usize,
+    pub has_rpath: bool,
+    pub has_runpath: bool,
     /// Heuristic: `true` if `__stack_chk_fail` symbol reference appears in the sampled bytes.
     pub canary_hint: bool,
 }
@@ -15,8 +17,14 @@ pub struct ElfChecksec {
 impl ElfChecksec {
     pub fn summary(&self) -> String {
         format!(
-            "PIE={} NX={} RELRO={} RWX_segments={} canary_hint={}",
-            self.pie, self.nx, self.relro, self.rwx_segments, self.canary_hint
+            "PIE={} NX={} RELRO={} RWX_segments={} RPATH={} RUNPATH={} canary_hint={}",
+            self.pie,
+            self.nx,
+            self.relro,
+            self.rwx_segments,
+            self.has_rpath,
+            self.has_runpath,
+            self.canary_hint
         )
     }
 }
@@ -29,7 +37,9 @@ const PT_GNU_RELRO: u32 = 0x6474_e552;
 const PF_X: u32 = 0x1;
 const PF_W: u32 = 0x2;
 const DT_NULL: u64 = 0;
+const DT_RPATH: u64 = 15;
 const DT_BIND_NOW: u64 = 24;
+const DT_RUNPATH: u64 = 29;
 const DT_FLAGS: u64 = 30;
 const DF_BIND_NOW: u64 = 0x8;
 
@@ -48,6 +58,8 @@ pub fn analyze_elf64_checksec(bytes: &[u8]) -> Option<ElfChecksec> {
     let mut nx = false;
     let mut has_relro = false;
     let mut bind_now = false;
+    let mut has_rpath = false;
+    let mut has_runpath = false;
     let mut rwx_segments = 0usize;
 
     if e_phentsize >= 56 && e_phnum <= 256 {
@@ -78,6 +90,10 @@ pub fn analyze_elf64_checksec(bytes: &[u8]) -> Option<ElfChecksec> {
                     }
                     if tag == DT_BIND_NOW || (tag == DT_FLAGS && (val & DF_BIND_NOW) != 0) {
                         bind_now = true;
+                    } else if tag == DT_RPATH {
+                        has_rpath = true;
+                    } else if tag == DT_RUNPATH {
+                        has_runpath = true;
                     }
                     cur += 16;
                 }
@@ -102,6 +118,8 @@ pub fn analyze_elf64_checksec(bytes: &[u8]) -> Option<ElfChecksec> {
         nx,
         relro,
         rwx_segments,
+        has_rpath,
+        has_runpath,
         canary_hint,
     })
 }
