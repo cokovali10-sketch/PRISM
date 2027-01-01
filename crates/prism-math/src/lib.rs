@@ -368,6 +368,83 @@ pub fn euler_characteristic(vertices: usize, edges: usize, faces: usize) -> isiz
     vertices as isize - edges as isize + faces as isize
 }
 
+/// Chi-squared goodness-of-fit statistic against a uniform 256-byte distribution.
+///
+/// Lower values (~200–320) indicate near-uniform/encrypted data; very large values indicate
+/// structured text or repetitive binary padding.
+pub fn chi_squared_uniform(data: &[u8]) -> f64 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0u64; 256];
+    for &b in data {
+        counts[b as usize] += 1;
+    }
+    let expected = data.len() as f64 / 256.0;
+    counts
+        .iter()
+        .map(|&c| {
+            let diff = c as f64 - expected;
+            (diff * diff) / expected
+        })
+        .sum()
+}
+
+/// Exact Levenshtein edit distance between two UTF-8 strings (case-sensitive).
+pub fn levenshtein(a: &str, b: &str) -> usize {
+    let av: Vec<char> = a.chars().collect();
+    let bv: Vec<char> = b.chars().collect();
+    if av.is_empty() {
+        return bv.len();
+    }
+    if bv.is_empty() {
+        return av.len();
+    }
+    let mut prev: Vec<usize> = (0..=bv.len()).collect();
+    let mut curr = vec![0usize; bv.len() + 1];
+    for (i, &ac) in av.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &bc) in bv.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[bv.len()]
+}
+
+/// Jaccard similarity between two sorted, deduplicated hash sets (returns `[0.0, 1.0]`).
+pub fn jaccard_similarity(a: &[u64], b: &[u64]) -> f64 {
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    let (mut i, mut j, mut inter, mut uni) = (0usize, 0usize, 0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Equal => {
+                inter += 1;
+                uni += 1;
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => {
+                uni += 1;
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                uni += 1;
+                j += 1;
+            }
+        }
+    }
+    uni += (a.len() - i) + (b.len() - j);
+    if uni == 0 {
+        0.0
+    } else {
+        inter as f64 / uni as f64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,5 +501,18 @@ mod tests {
 
         let out = iqr_outliers(&[10.0, 11.0, 10.5, 11.2, 10.8, 10.1, 10.9, 99.0], 1.5);
         assert_eq!(out, vec![7]);
+    }
+
+    #[test]
+    fn chi_squared_levenshtein_and_jaccard_work() {
+        let uniform: Vec<u8> = (0u8..=255).cycle().take(2560).collect();
+        assert!(chi_squared_uniform(&uniform) < 1e-6);
+        assert!(chi_squared_uniform(b"AAAAAAAAAAAAAAAA").abs() > 100.0);
+
+        assert_eq!(levenshtein("requests", "reqeusts"), 2);
+        assert_eq!(levenshtein("lodash", "lodas"), 1);
+        assert_eq!(levenshtein("tokio", "tokio"), 0);
+
+        assert!((jaccard_similarity(&[1, 2, 3], &[2, 3, 4]) - 0.5).abs() < 1e-9);
     }
 }

@@ -13,6 +13,7 @@ pub mod obfuscation;
 pub mod rust_audit;
 pub mod sca;
 pub mod secret_rules;
+pub mod typosquat;
 
 use prism_core::{fingerprint, AnalyzerMeta, Category, Confidence, Finding, Severity};
 use std::collections::HashSet;

@@ -58,6 +58,20 @@ pub(crate) fn cmd_sca(args: &[String]) -> ExitCode {
         }
     }
 
+    let typo_hits = prism_analyzers::typosquat::detect_typosquats(&rep);
+    if !typo_hits.is_empty() && format == "text" {
+        println!(
+            "Potential Typosquatting Warnings: {} (edit-distance=1 heuristic)",
+            typo_hits.len()
+        );
+        for t in &typo_hits {
+            println!(
+                "  [WARN] [{}] {} looks like `{}` (distance={}, {})",
+                t.ecosystem, t.package, t.looks_like, t.edit_distance, t.source_file
+            );
+        }
+    }
+
     match format.to_ascii_lowercase().as_str() {
         "json" => println!("{}", rep.to_json()),
         "sbom" | "cyclonedx" => println!("{}", rep.to_cyclonedx_json()),
