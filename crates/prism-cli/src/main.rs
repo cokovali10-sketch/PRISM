@@ -2,6 +2,7 @@
 
 mod audit;
 mod completions;
+mod fix_engine;
 mod json;
 mod mcp;
 mod ops;
@@ -108,7 +109,7 @@ fn print_help() {
 USAGE:\n\
     prism scan [path] [--preset quick|security|full] [--format text|json|sarif|md|html|vscode|gnu] [--baseline <file>] [--exclude-tests|--include-tests] [--index <file>] [--checkpoint <file>] [--resume] [--stream]\n\
     prism init [path] [--force] [--hooks]                 Create prism.toml, CI workflow, and optional pre-commit hook\n\
-    prism fix [path] [--json]                             Preview safe read-only remediation suggestions (no writes)\n\
+    prism fix [path] [--dry-run|--apply --backup] [--json] Preview or apply safe deterministic fixes\n\
     prism badge [path] [--out prism-badge.svg]            Generate README security SVG badge\n\
     prism suite <vulns|flaws|malware|cache|errors|all> [path] [--json]  Run grouped diagnostic suites\n\
     prism self-audit [path] [--format text|json]          Audit target (default: current workspace) with PRISM\n\
@@ -275,6 +276,9 @@ fn cmd_fix(args: &[String]) -> ExitCode {
         .map(String::as_str)
         .unwrap_or(".");
     let as_json = args.iter().any(|a| a == "--json");
+    let apply = args.iter().any(|a| a == "--apply");
+    let backup = args.iter().any(|a| a == "--backup");
+    let dry_run = args.iter().any(|a| a == "--dry-run");
     let report = match scan_target(Path::new(target), "full", None) {
         Ok(r) => r,
         Err(e) => {
@@ -282,6 +286,37 @@ fn cmd_fix(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+
+    if apply || dry_run {
+        let edits = fix_engine::collect_patches(&report.findings);
+        if apply && !dry_run {
+            match fix_engine::apply_patches(Path::new(target), &edits, backup) {
+                Ok(n) => {
+                    println!(
+                        "PRISM Fix Applied | target={} | applied={} | backup={}",
+                        target, n, backup
+                    );
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("fix apply failed: {}", e);
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        println!(
+            "PRISM Fix Dry-Run (no writes) | target={} | {} patch(es)",
+            target,
+            edits.len()
+        );
+        for e in &edits {
+            println!(
+                "  [{}] {}:{} `{}` -> `{}`",
+                e.rule_id, e.file, e.line, e.before, e.after
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
 
     let mut suggestions = Vec::new();
     for f in &report.findings {
