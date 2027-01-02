@@ -14,6 +14,7 @@ pub mod java_class;
 pub mod pe_deep;
 pub mod strings;
 pub mod wasm_go;
+pub mod yara_lite;
 
 use prism_core::json_escape;
 use prism_math::{chi_squared_uniform, shannon_entropy, sliding_entropy};

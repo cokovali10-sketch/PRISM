@@ -14,6 +14,7 @@ pub mod obfuscation;
 pub mod rust_audit;
 pub mod sca;
 pub mod secret_rules;
+pub mod semver;
 pub mod ssh_env;
 pub mod typosquat;
 pub mod web_sec;
