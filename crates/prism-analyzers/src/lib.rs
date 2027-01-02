@@ -2,6 +2,7 @@
 
 pub mod advisory_db;
 pub mod aho_corasick;
+pub mod custom_rules;
 pub mod db;
 pub mod db_adapters;
 pub mod eval;

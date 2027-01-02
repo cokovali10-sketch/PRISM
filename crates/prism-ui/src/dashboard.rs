@@ -138,7 +138,8 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
   th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
   tbody tr.clickable { cursor: pointer; transition: background 0.12s ease; }
-  tbody tr.clickable:hover { background: rgba(56,189,248,0.09); }
+  tbody tr.clickable:hover, tbody tr.clickable.selected { background: rgba(56,189,248,0.14); }
+  tbody tr.clickable.selected { outline: 1px solid rgba(56,189,248,0.55); }
   tr:last-child td { border-bottom: none; }
   .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; display: inline-block; }
   .sev-critical, .sev-high { color: var(--rose); background: rgba(251,113,133,0.16); border: 1px solid rgba(251,113,133,0.35); }
@@ -194,6 +195,7 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
       <button class="tab" data-tab="math">Entropy</button>
       <button class="tab" data-tab="web">Web</button>
       <button class="tab" data-tab="env">Env</button>
+      <button class="ghost" id="lang-toggle" title="EN / RU">EN</button>
       <button class="ghost" id="palette-btn" title="Command Palette">Commands <span class="kbd">Ctrl+K</span></button>
       <button class="ghost" id="theme-toggle" title="Toggle theme">Theme</button>
     </div>
@@ -337,6 +339,20 @@ pub const GLASS_HTML: &str = r##"<!doctype html>
 let last = null;
 let prevFingerprints = null;
 let activeFinding = null;
+let selectedIdx = -1;
+let visibleList = [];
+let lang = 'en';
+try { lang = localStorage.getItem('prism_lang') || 'en'; } catch (_) {}
+const I18N = {
+  en: { findings:'Findings', graph:'Graph', sca:'SCA / SBOM', logs:'Logs', math:'Entropy', web:'Web', env:'Env', rescan:'Rescan', files:'Files Scanned', crit:'Critical / High', med:'Medium', low:'Low / Info' },
+  ru: { findings:'Находки', graph:'Граф', sca:'SCA / SBOM', logs:'Логи', math:'Энтропия', web:'Веб', env:'Среда', rescan:'Перескан', files:'Файлов', crit:'Критич. / Выс.', med:'Средние', low:'Низкие / Инфо' }
+};
+function applyLang(){
+  const t = I18N[lang] || I18N.en;
+  document.getElementById('lang-toggle').textContent = lang.toUpperCase();
+  document.querySelectorAll('.tab').forEach(b => { if (t[b.dataset.tab]) b.textContent = t[b.dataset.tab]; });
+  const rb = document.getElementById('rescan'); if (rb) rb.textContent = t.rescan;
+}
 const HIST_KEY = 'prism_scan_history_v1';
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
@@ -356,6 +372,12 @@ function toggleTheme(){
 }
 try { if (localStorage.getItem('prism_theme') === 'light') document.body.classList.add('light'); } catch (_) {}
 document.getElementById('theme-toggle').onclick = toggleTheme;
+document.getElementById('lang-toggle').onclick = () => {
+  lang = lang === 'en' ? 'ru' : 'en';
+  try { localStorage.setItem('prism_lang', lang); } catch (_) {}
+  applyLang();
+};
+applyLang();
 
 function recordHistory(rep){
   try {
@@ -438,6 +460,13 @@ document.getElementById('cmd-modal').onclick = e => { if (e.target.id === 'cmd-m
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); switchTab('findings'); document.getElementById('q').focus(); }
+  if ((e.key === 'j' || e.key === 'k') && document.activeElement.tagName !== 'INPUT' && visibleList.length) {
+    selectedIdx = e.key === 'j' ? Math.min(visibleList.length - 1, selectedIdx + 1) : Math.max(0, selectedIdx - 1);
+    document.querySelectorAll('#rows tr.clickable').forEach((tr, i) => tr.classList.toggle('selected', i === selectedIdx));
+  }
+  if (e.key === 'Enter' && document.activeElement.tagName !== 'INPUT' && selectedIdx >= 0 && visibleList[selectedIdx]) {
+    openSnippet(visibleList[selectedIdx]);
+  }
   if (e.key === 'Escape') {
     document.getElementById('cmd-modal').classList.add('hidden');
     document.getElementById('snippet-modal').classList.add('hidden');
@@ -460,6 +489,8 @@ function render(){
   const sv = document.getElementById('sev').value;
   const q = document.getElementById('q').value.trim().toLowerCase();
   const list = last.findings.filter(f => (!sv || f.severity===sv) && (!q || f.file.toLowerCase().includes(q) || f.title.toLowerCase().includes(q) || f.rule_id.toLowerCase().includes(q)));
+  visibleList = list;
+  selectedIdx = list.length ? Math.min(Math.max(selectedIdx, 0), list.length - 1) : -1;
   const mc = document.getElementById('match-count');
   if (mc) mc.textContent = `${list.length} / ${last.findings.length}`;
   const tbody = document.getElementById('rows');
@@ -468,11 +499,11 @@ function render(){
     tbody.innerHTML = '<tr><td colspan="6" class="sub">No findings match the current filter.</td></tr>';
     return;
   }
-  list.forEach(f => {
+  list.forEach((f, idx) => {
     const tr = document.createElement('tr');
-    tr.className = 'clickable';
+    tr.className = 'clickable' + (idx === selectedIdx ? ' selected' : '');
     tr.innerHTML = `<td><span class="pill sev-${esc(f.severity)}">${esc(f.severity)}</span></td><td class="mono">${esc(f.category)}</td><td class="mono">${esc(f.rule_id)}</td><td class="mono">${esc(f.file)}:${f.line}</td><td>${esc(f.title)}</td><td class="mono">${esc(f.evidence)}</td>`; // prism-ignore: PRISM-SAST-XSS
-    tr.onclick = () => openSnippet(f);
+    tr.onclick = () => { selectedIdx = idx; openSnippet(f); };
     tbody.appendChild(tr);
   });
 }
