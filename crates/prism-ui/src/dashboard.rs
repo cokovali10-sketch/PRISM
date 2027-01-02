@@ -548,11 +548,17 @@ async function loadEntropy(){
 }
 
 async function loadSca(){
-  const d = await fetch('/api/sca').then(r=>r.json());
-  document.getElementById('sca-meta').textContent = `Lockfiles: ${d.lockfiles_scanned} · Dependencies: ${d.dependency_count} · ${d.note}`;
+  const [d, a] = await Promise.all([
+    fetch('/api/sca').then(r=>r.json()),
+    fetch('/api/sca-audit').then(r=>r.json())
+  ]);
+  const extra = (a.advisories?.length || a.typosquats?.length)
+    ? ` · Curated CVE hits: ${a.advisories.length} · Typosquat warnings: ${a.typosquats.length}`
+    : ' · 0 curated CVE hits · 0 typosquat warnings';
+  document.getElementById('sca-meta').textContent = `Lockfiles: ${d.lockfiles_scanned} · Dependencies: ${d.dependency_count}${extra}`;
   document.getElementById('sca-rows').innerHTML = d.dependencies.length // prism-ignore: PRISM-SAST-XSS
     ? d.dependencies.slice(0, 100).map(x => `<tr><td class="mono">${esc(x.ecosystem)}</td><td>${esc(x.name)}</td><td class="mono">${esc(x.version)}</td><td class="mono">${esc(x.source_file)}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="sub">No supported lockfiles found (Cargo.lock, package-lock.json, requirements.txt, go.sum).</td></tr>';
+    : '<tr><td colspan="4" class="sub">No supported lockfiles found (Cargo.lock, package-lock.json, requirements.txt, go.sum, poetry.lock, uv.lock, Gemfile.lock).</td></tr>';
 }
 
 document.getElementById('log-btn').onclick = async () => {

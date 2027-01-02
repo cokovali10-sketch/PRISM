@@ -88,6 +88,47 @@ pub fn dispatch(raw_target: &str, scan_path: &Path) -> (&'static str, &'static s
                 ("200 OK", "application/json", rep.to_json())
             }
         }
+        "/api/sca-audit" => {
+            let rep = scan_lockfiles(scan_path);
+            let advs = prism_analyzers::advisory_db::match_builtin_advisories(&rep);
+            let typos = prism_analyzers::typosquat::detect_typosquats(&rep);
+            let adv_json: Vec<String> = advs
+                .iter()
+                .map(|a| {
+                    format!(
+                        "{{\"id\":\"{}\",\"severity\":\"{}\",\"package\":\"{}\",\"version\":\"{}\",\"summary\":\"{}\"}}",
+                        json_escape(&a.advisory_id),
+                        json_escape(&a.severity),
+                        json_escape(&a.package),
+                        json_escape(&a.version),
+                        json_escape(&a.summary)
+                    )
+                })
+                .collect();
+            let typo_json: Vec<String> = typos
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{{\"ecosystem\":\"{}\",\"package\":\"{}\",\"looks_like\":\"{}\",\"distance\":{}}}",
+                        json_escape(&t.ecosystem),
+                        json_escape(&t.package),
+                        json_escape(t.looks_like),
+                        t.edit_distance
+                    )
+                })
+                .collect();
+            (
+                "200 OK",
+                "application/json",
+                format!(
+                    "{{\"lockfiles\":{},\"dependencies\":{},\"advisories\":[{}],\"typosquats\":[{}]}}",
+                    rep.lockfiles_scanned,
+                    rep.dependencies.len(),
+                    adv_json.join(","),
+                    typo_json.join(",")
+                ),
+            )
+        }
         "/api/logs" => {
             let log_path = qparam(query, "path").unwrap_or_default();
             if log_path.is_empty() {

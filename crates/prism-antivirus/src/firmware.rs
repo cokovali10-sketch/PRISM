@@ -32,6 +32,36 @@ pub fn scan_embedded_regions(bytes: &[u8]) -> Vec<CarvedRegion> {
             i += 4;
             continue;
         }
+        if win.starts_with(b"\x27\x05\x19\x56") {
+            push_region(
+                &mut out,
+                i,
+                "uImage",
+                "Embedded U-Boot firmware kernel image",
+            );
+            i += 4;
+            continue;
+        }
+        if win.starts_with(b"\x45\x3d\xcd\x28") {
+            push_region(
+                &mut out,
+                i,
+                "cramfs",
+                "Embedded cramfs filesystem signature",
+            );
+            i += 4;
+            continue;
+        }
+        if win.starts_with(b"070701") || win.starts_with(b"070702") {
+            push_region(
+                &mut out,
+                i,
+                "cpio",
+                "Embedded cpio archive/initramfs header",
+            );
+            i += 6;
+            continue;
+        }
         if win.starts_with(b"\xfd7zXZ\x00") {
             push_region(&mut out, i, "XZ", "Embedded XZ compressed stream");
             i += 6;
@@ -119,6 +149,9 @@ mod tests {
         blob.extend_from_slice(&elf);
         blob.extend_from_slice(&[0u8; 16]);
         blob.extend_from_slice(b"-----BEGIN PRIVATE KEY-----");
+        blob.extend_from_slice(&[0u8; 8]);
+        blob.extend_from_slice(b"\x27\x05\x19\x56\x00\x00\x00\x00");
+        blob.extend_from_slice(b"0707010000");
 
         let hits = scan_embedded_regions(&blob);
         let fmts: Vec<&str> = hits.iter().map(|h| h.format).collect();
@@ -126,6 +159,8 @@ mod tests {
         assert!(fmts.contains(&"XZ"));
         assert!(fmts.contains(&"ELF"));
         assert!(fmts.contains(&"PEM-KEY"));
+        assert!(fmts.contains(&"uImage"));
+        assert!(fmts.contains(&"cpio"));
     }
 
     #[test]
