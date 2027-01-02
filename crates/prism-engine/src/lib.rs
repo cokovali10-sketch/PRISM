@@ -12,6 +12,7 @@ pub mod limits;
 pub mod os_diag;
 pub mod policy;
 pub mod port_check;
+pub mod pr_review;
 pub mod sandbox;
 pub mod scanner;
 pub mod storage;

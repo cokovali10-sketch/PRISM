@@ -13,6 +13,7 @@ pub mod obfuscation;
 pub mod rust_audit;
 pub mod sca;
 pub mod secret_rules;
+pub mod ssh_env;
 pub mod typosquat;
 pub mod web_sec;
 
@@ -238,6 +239,10 @@ pub fn analyze_file(rel_path: &str, content: &str, categories: &HashSet<Category
                 );
             }
         }
+    }
+
+    if categories.contains(&Category::Secrets) {
+        findings.extend(ssh_env::analyze_credentials_configs(rel_path, content));
     }
 
     if categories.contains(&Category::Sast) || categories.contains(&Category::Secrets) {

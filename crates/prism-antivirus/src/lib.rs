@@ -16,7 +16,7 @@ pub mod strings;
 pub mod wasm_go;
 
 use prism_core::json_escape;
-use prism_math::{shannon_entropy, sliding_entropy};
+use prism_math::{chi_squared_uniform, shannon_entropy, sliding_entropy};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -565,6 +565,7 @@ pub fn scan_file_static(path: &Path) -> Result<AvReport, String> {
 pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
     let header = parse_binary_header(sample);
     let entropy_bits = shannon_entropy(sample);
+    let chi2 = chi_squared_uniform(sample);
     let peak_window_entropy = sliding_entropy(sample, 256, 256)
         .iter()
         .map(|&(_, h)| h)
@@ -597,6 +598,18 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
         if verdict != Verdict::ConfirmedDetection {
             verdict = Verdict::Suspicious;
         }
+    }
+
+    if entropy_bits >= 7.2 && sample.len() >= 1024 {
+        let nature = if chi2 < 350.0 {
+            "near-uniform random/encrypted"
+        } else {
+            "compressed/structured high-entropy"
+        };
+        notes.push(format!(
+            "High entropy {:.2} bits/byte (chi2={:.1}, {})",
+            entropy_bits, chi2, nature
+        ));
     }
 
     if header.format == BinaryFormat::Pe {

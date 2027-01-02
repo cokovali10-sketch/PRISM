@@ -90,6 +90,7 @@ fn main() -> ExitCode {
         "git-scan" => cmd_git_scan(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
         "import-sarif" => cmd_import_sarif(&args[1..]),
+        "pr-review" => cmd_pr_review(&args[1..]),
         "completions" => cmd_completions(&args[1..]),
         "mcp" => cmd_mcp(),
         "ui" => cmd_ui(&args[1..]),
@@ -134,6 +135,7 @@ USAGE:\n\
     prism git-scan [repo] [--limit 50]                    Scan git commit history for leaked secrets\n\
     prism diff <old_report.json> <new_report.json>        Compare two PRISM JSON scan reports\n\
     prism import-sarif <file.sarif> [--json]              Ingest SARIF 2.1.0 from clang-tidy/cppcheck/semgrep/trivy\n\
+    prism pr-review [--base origin/main] [--json]         Scan only added lines in git diff (PR comment output)\n\
     prism completions <bash|zsh|fish|powershell>          Generate shell autocompletion script\n\
     prism mcp                                             Start stdio JSON-RPC 2.0 MCP server\n\
     prism ui [path] [--port 8788]                         Launch local Glassmorphism web UI\n\
@@ -141,6 +143,37 @@ USAGE:\n\
     prism version\n",
         VERSION
     );
+}
+
+fn cmd_pr_review(args: &[String]) -> ExitCode {
+    let base = flag_value(args, "--base").unwrap_or("HEAD~1");
+    let as_json = args.iter().any(|a| a == "--json");
+    match prism_engine::pr_review::review_repo_against(Path::new("."), base) {
+        Ok(findings) => {
+            if as_json {
+                println!("{}", prism_engine::pr_review::format_json(base, &findings));
+            } else {
+                print!(
+                    "{}",
+                    prism_engine::pr_review::format_markdown(base, &findings)
+                );
+            }
+            if findings.iter().any(|f| {
+                matches!(
+                    f.severity,
+                    prism_core::Severity::Critical | prism_core::Severity::High
+                )
+            }) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn cmd_init(args: &[String]) -> ExitCode {
