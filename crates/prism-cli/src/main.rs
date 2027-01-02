@@ -290,11 +290,15 @@ fn cmd_fix(args: &[String]) -> ExitCode {
     if apply || dry_run {
         let edits = fix_engine::collect_patches(&report.findings);
         if apply && !dry_run {
+            let before_count = report.findings.len();
             match fix_engine::apply_patches(Path::new(target), &edits, backup) {
                 Ok(n) => {
+                    let after_count = scan_target(Path::new(target), "full", None)
+                        .map(|r| r.findings.len())
+                        .unwrap_or(before_count);
                     println!(
-                        "PRISM Fix Applied | target={} | applied={} | backup={}",
-                        target, n, backup
+                        "PRISM Fix Applied | target={} | applied={} | backup={} | verified_findings={} -> {}",
+                        target, n, backup, before_count, after_count
                     );
                     return ExitCode::SUCCESS;
                 }

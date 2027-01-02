@@ -383,10 +383,19 @@ pub fn match_advisories(report: &ScaReport, advisories: &[Advisory]) -> Vec<Advi
         let eco = dep.ecosystem.to_ascii_lowercase();
         let pkg = dep.name.to_ascii_lowercase();
         for adv in advisories {
-            if adv.ecosystem == eco
-                && adv.package == pkg
-                && (adv.affected_version == "*" || adv.affected_version == dep.version)
+            let version_hit = if adv.affected_version == "*" || adv.affected_version == dep.version
             {
+                true
+            } else if adv
+                .affected_version
+                .contains(['<', '>', '^', '~', '=', ','])
+            {
+                crate::semver::SemVer::parse(&dep.version)
+                    .is_some_and(|sv| crate::semver::matches_range(sv, &adv.affected_version))
+            } else {
+                false
+            };
+            if adv.ecosystem == eco && adv.package == pkg && version_hit {
                 matches.push(AdvisoryMatch {
                     advisory_id: adv.id.clone(),
                     ecosystem: dep.ecosystem.clone(),

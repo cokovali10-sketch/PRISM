@@ -237,6 +237,33 @@ pub fn scan_target_with_options(
         }
     }
 
+    // Evaluate declarative `[[rules]]` defined in `<scan_root>/prism.toml` if present.
+    let toml_path = scan_root.join("prism.toml");
+    if let Ok(toml_src) = fs::read_to_string(&toml_path) {
+        let custom_rules = prism_analyzers::custom_rules::parse_custom_rules(&toml_src);
+        if !custom_rules.is_empty() {
+            for p in &files {
+                let rel = p
+                    .strip_prefix(scan_root)
+                    .unwrap_or(p)
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
+                if let Ok(content) = fs::read_to_string(p) {
+                    let hits = prism_analyzers::custom_rules::evaluate_custom_rules(
+                        &rel,
+                        &content,
+                        &custom_rules,
+                    );
+                    if !hits.is_empty() {
+                        report.findings.extend(hits);
+                        adjusted = true;
+                    }
+                }
+            }
+        }
+    }
+
     if !baseline.is_empty() || adjusted {
         let mut findings = report.findings;
         if !baseline.is_empty() {

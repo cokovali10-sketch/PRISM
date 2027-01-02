@@ -773,6 +773,29 @@ pub fn analyze_bytes(label: &str, file_size: u64, sample: &[u8]) -> AvReport {
         }
     }
 
+    // Built-in YARA-lite hex-mask rules (wildcards + filesize caps).
+    let yl_rules = [
+        yara_lite::YaraLiteRule {
+            id: "YL-UPX-MARKER",
+            description: "UPX packer signature (55 50 58 21)",
+            hex_patterns: vec!["55 50 58 21", "55 50 58 30"],
+            min_matches: 1,
+            max_filesize: Some(MAX_SAMPLE_BYTES),
+        },
+        yara_lite::YaraLiteRule {
+            id: "YL-PDF-JS-HEX",
+            description: "PDF /JavaScript token sequence",
+            hex_patterns: vec!["2F 4A 61 76 61 53 63 72 69 70 74"],
+            min_matches: 1,
+            max_filesize: Some(MAX_SAMPLE_BYTES),
+        },
+    ];
+    for (rid, desc) in yara_lite::scan_yara_lite(sample, &yl_rules) {
+        if !matches.iter().any(|(id, _, _)| id == rid) {
+            notes.push(format!("YARA-lite match [{}]: {}", rid, desc));
+        }
+    }
+
     if let Some(wi) = wasm_go::inspect_wasm(sample) {
         notes.push(wi.summary());
     }
